@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the real bridge with an in-memory stand-in for Revit, for building the web app without Revit. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PlanSync.Bridge.Core\PlanSync.Bridge.Core.csproj" />
+  </ItemGroup>
+</Project>

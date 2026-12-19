@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft 0.1 |
+| Status | Draft 0.2 (Revit bridge built) |
 | Date | 2026-12-19 |
 | Working name | PlanSync (圖模同步) |
 | Prototype | [`prototype/index.html`](../prototype/index.html) |
@@ -151,13 +151,13 @@ On screens narrower than 900 px the left panel moves below the panes, and the pa
 
 | ID | Requirement | Pri | Proto |
 |---|---|---|---|
-| RVT-1 | A panel shows the connection state: **Connected** (green), **Offline** (grey) with how to start the add-in, or **Busy**. | P0 | ◐ (simulated) |
-| RVT-2 | The main button creates a perspective 3D view in the open Revit model with the browser's camera (eye, target, up, field of view). | P0 | ◐ |
+| RVT-1 | A panel shows the connection state: **Connected** (green) with the Revit version and project, **Pairing needed**, **No project**, **Read-only**, or **Offline** (grey) with how to start the add-in. | P0 | ✅ |
+| RVT-2 | The main button creates a perspective 3D view in the open Revit model with the browser's camera (eye, target, up, field of view). | P0 | ✅ (field of view pending, see 6.3) |
 | RVT-3 | While working the button reads "Processing…". On success it becomes **Open in Revit** and shows "✓ Created <view name>" plus a warning count. | P0 | ✅ |
-| RVT-4 | A toast "Saved: added 3D view <name>" with **Undo**. Undo deletes the view in Revit and removes it from the list. | P0 | ✅ (browser side) |
+| RVT-4 | A toast "Saved: added 3D view <name>" with **Undo**. Undo deletes the view in Revit and removes it from the list. | P0 | ✅ |
 | RVT-5 | "More options": name prefix, view template, crop to section box, and a payload preview with Copy for developers. | P1 | ✅ |
 | RVT-6 | View names follow `<prefix>-<MMDD>-<nn>`, e.g. `IM-SHOWCASE-1208-02`. The add-in adds the next free number and never overwrites an existing view. | P0 | ✅ |
-| RVT-7 | "Open in Revit" brings Revit to the front and makes the new view active. | P0 | ◐ |
+| RVT-7 | "Open in Revit" brings Revit to the front and makes the new view active. | P0 | ✅ (Windows may only flash Revit in the taskbar) |
 | RVT-8 | The same flow for AutoCAD (named perspective view). See section 7. | P2 | — |
 
 ### 5.9 Layers and design options (LYR)
@@ -176,61 +176,90 @@ On screens narrower than 900 px the left panel moves below the panes, and the pa
 
 ## 6. Revit bridge
 
+Built in [`revit-addin/`](../revit-addin/README.md). This section is the contract between the web app and the add-in.
+
 ### 6.1 Parts
 
 ```
-Browser (workspace)  ──WebSocket ws://127.0.0.1:47811──►  Revit add-in (C#, .NET 4.8 / .NET 8)
-   camera, options          JSON messages                    ExternalEvent → Transaction
-   ◄── status, results, warnings ─────────────────────────    View3D.CreatePerspective
+Browser (workspace)  ──WebSocket ws://127.0.0.1:47811/plansync──►  Revit add-in (C#)
+   camera, options          JSON text messages                       ExternalEvent → Transaction
+   ◄── replies, warnings, pushed status ─────────────────────────   View3D.CreatePerspective
 ```
 
-- The add-in runs a small WebSocket server on localhost only. It accepts connections only from the workspace's own origin and only after a pairing code typed once in Revit.
-- Revit API calls must run on Revit's main thread. The socket thread queues requests, and an `ExternalEvent` handler runs them inside a `Transaction`.
-- Revit 2024 and earlier use .NET Framework 4.8. Revit 2025 and later use .NET 8. Build one add-in per target.
+- The add-in runs a small WebSocket server on 127.0.0.1 only. It needs no admin rights and no firewall exception.
+- The handshake refuses a `Host` that is not localhost (this blocks DNS rebinding) and any browser `Origin` that is not allowed. Allowed origins are this computer's pages, `null` (pages opened from a file) and any listed in `%AppData%\PlanSync\bridge.json`.
+- Every request except `hello` needs pairing. Revit shows a six-digit code under **Add-Ins › PlanSync › Connect**. The code lasts 10 minutes. Five wrong codes lock pairing for 30 s and replace the code.
+- Revit API calls run on Revit's main thread. The socket threads queue the work and raise an `ExternalEvent`, and each change is one named `Transaction`, so Ctrl+Z in Revit undoes it too.
+- One DLL per Revit version: 2024 (.NET Framework 4.8), 2025 and 2026 (.NET 8).
 
 ### 6.2 Messages
 
-All messages are JSON with a `type` and a request `id`.
+All messages are JSON text with a `type` and an `id` (string or number) that the reply repeats. Every reply has `"ok"`.
 
 ```jsonc
-// browser → add-in
-{ "type": "hello", "id": "1", "client": "plansync", "version": "0.1", "token": "<pairing token>" }
+// browser → add-in: first time, with the code shown in Revit
+{ "type": "hello", "id": "1", "client": "plansync", "pairingCode": "482913" }
+// later connections: the token from the first reply
+{ "type": "hello", "id": "1", "client": "plansync", "token": "<43-character token>" }
 
 // add-in → browser
-{ "type": "status", "id": "1", "state": "connected",      // connected | busy | no-document
-  "revit": "2024.3", "document": "Sample Tower.rvt", "units": "ft" }
+{ "type": "hello.result", "id": "1", "ok": true, "token": "<token>", "bridgeVersion": "0.1.0",
+  "status": { "state": "connected", "revit": "2024.3", "document": "Sample Tower.rvt", "readOnly": false, "units": "ft" } }
 
 // browser → add-in
 { "type": "createView", "id": "2",
-  "name": { "prefix": "IM-SAMPLE", "date": "1219" },       // add-in picks the next free nn
+  "name": { "prefix": "IM-SAMPLE", "date": "1219" },     // date optional (today); the add-in picks the next free nn
   "camera": {
-    "eye":     [12.40, 6.10, 1.60],                        // metres, project coordinates
-    "forward": [0.94, 0.34, -0.03],                        // unit vector
-    "up":      [0.03, 0.01, 1.00],                         // unit vector, perpendicular to forward
-    "hfovDeg": 70
+    "eye":     [12.40, 6.10, 1.60],                      // project coordinates
+    "forward": [0.94, 0.34, -0.03],                      // normalised by the add-in
+    "up":      [0.03, 0.01, 1.00],                       // optional; made perpendicular to forward
+    "hfovDeg": 70,
+    "units": "m",                                        // m (default), mm or ft
+    "basis": "internal"                                  // internal (default) or shared (survey) coordinates
   },
-  "options": { "viewTemplate": "3D - Presentation", "cropToSectionBox": false } }
+  "options": {
+    "viewTemplate": "3D - Presentation",                 // optional, matched by name
+    "sectionBox": { "min": [-1, -1, -1], "max": [31, 19, 3.4] }   // optional, same units and basis
+  } }
 
 // add-in → browser
-{ "type": "createView.result", "id": "2", "ok": true,
-  "viewId": 451223, "viewName": "IM-SAMPLE-1219-03",
-  "warnings": ["Name IM-SAMPLE-1219-02 already exists; used -03."] }
+{ "type": "createView.result", "id": "2", "ok": true, "viewId": 451223, "viewName": "IM-SAMPLE-1219-03",
+  "warnings": ["Field of view: Revit's default perspective framing was kept (the browser used 70°). …"] }
 
-// browser → add-in
-{ "type": "openView", "id": "3", "viewId": 451223 }
-{ "type": "deleteView", "id": "4", "viewId": 451223 }      // used by Undo
+{ "type": "openView",   "id": "3", "viewId": 451223 }   // reply adds "viewName" and "foreground"
+{ "type": "deleteView", "id": "4", "viewId": 451223 }   // used by Undo; only views this bridge made
+{ "type": "status",     "id": "5" }                     // reply: "type": "status" with the status fields
+
+// add-in → browser, unasked, when a project is opened, closed or switched
+{ "type": "status", "event": true, "state": "no-document", "revit": "2024.3", "document": null, "readOnly": false, "units": "ft" }
 ```
 
-Error replies use `"ok": false` and a `code`: `NOT_PAIRED`, `NO_DOCUMENT`, `READ_ONLY`, `VIEW_TYPE_MISSING`, `TRANSACTION_FAILED`.
+`viewId` may also be sent as a string, because JavaScript numbers lose precision above 2^53.
+
+Errors reply with `"ok": false`, a `code` and a readable `message`:
+
+| Code | When |
+|---|---|
+| `NOT_PAIRED` | No valid token or code, or the code expired |
+| `PAIRING_LOCKED` | Too many wrong codes; wait and use the new code |
+| `BAD_REQUEST` | Invalid JSON, unknown type, or a missing or wrong field (the message names it) |
+| `NO_DOCUMENT` | No project is open, or a family is active |
+| `READ_ONLY` | The project is read-only |
+| `VIEW_TYPE_MISSING` | The project has no 3D view type |
+| `NOT_FOUND` | The view is not in the active project |
+| `NOT_CREATED_BY_BRIDGE` | Delete asked for a view this bridge did not make in this session |
+| `BUSY` | Revit is mid-change, the view is active, or Revit refused the request |
+| `TRANSACTION_FAILED` | Revit rolled the change back |
+| `TIMEOUT` | Revit did not answer within 30 s (often a dialog is open) |
 
 ### 6.3 Camera conversion
 
 - Revit stores lengths in decimal feet, so divide metres by 0.3048. 1.60 m is 5.249 ft.
-- The browser's coordinates must match Revit's **internal origin**. If the web model was exported relative to the survey point or project base point, apply that offset (and its rotation) before converting. Store the offset with each model version.
-- `up` must be perpendicular to `forward`: `right = forward × Z`, then `up = right × forward`, both normalised.
-- In Revit: `var v = View3D.CreatePerspective(doc, viewFamilyTypeId); v.SetOrientation(new ViewOrientation3D(eye, up, forward));`
-- Revit has no direct field-of-view setting for a perspective view. The angle comes from the crop region and the focal distance: set the crop box so that `halfWidth / focalDistance = tan(hfov / 2)`. **This needs checking against Revit 2024 and 2025 before release.**
-- Eye height: the eye's Z is the floor level plus the chosen eye height. The add-in should report the value it used, so the browser can show the same number (see MAP-2).
+- With `"basis": "internal"`, coordinates are relative to Revit's internal origin. With `"shared"`, the add-in converts from shared coordinates. It checks which way the location transform runs against the survey point, whose position it knows in both systems.
+- `up` is made exactly perpendicular to `forward`, because `ViewOrientation3D` requires it. With no `up`, world Z is used, or world Y when looking straight up or down.
+- In Revit: `View3D.CreatePerspective`, then `SetOrientation(new ViewOrientation3D(eye, up, forward))`, then the name, view template and section box. Far clipping is turned off so the whole model shows.
+- **Field of view is not applied yet.** Revit sets a perspective view's angle through its crop region, and the formula has to be checked in Revit. Until then the view keeps Revit's default framing and the reply warns about it.
+- Eye height: the eye's Z is the floor level plus the chosen eye height, sent as an absolute value. The browser shows the same number on the mini-map and in the dropdown (MAP-2).
 
 ## 7. AutoCAD variant
 
@@ -295,4 +324,4 @@ interface Issue  { id: string; title: string; status: "open" | "in-review" | "cl
 
 ## 13. Prototype notes
 
-`prototype/index.html` is one file with no dependencies. It draws its own small demo building (three floors) with a built-in software renderer, so it opens offline. The Revit connection is simulated: the payload it shows is the exact message from section 6.2, so it can be used to test a real add-in later. Sample project data in the prototype is made up.
+`prototype/index.html` is one file with no dependencies. It draws its own small demo building (three floors) with a built-in software renderer, so it opens offline. Send to Revit is simulated by default. Under **More options › Connection › Local Revit add-in** it talks to the real add-in, or to the dev host in `revit-addin/`, using the messages in section 6.2. A page opened inside Claude cannot reach your computer, so use the local file for that. Sample project data in the prototype is made up.

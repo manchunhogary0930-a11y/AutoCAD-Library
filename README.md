@@ -8,6 +8,7 @@ A web workspace that shows 2D drawing sheets and the 3D building model side by s
 |---|---|
 | [`docs/feature-spec.md`](docs/feature-spec.md) | Feature specification: requirements with priorities, the Revit bridge protocol, camera conversion, data model, milestones |
 | [`prototype/index.html`](prototype/index.html) | Clickable UI prototype in one file, with no dependencies. Open it in a browser. |
+| [`revit-addin/`](revit-addin/README.md) | Revit add-in (2024, 2025, 2026) behind **Send to Revit**, with its bridge, tests and a dev host |
 
 ### What the prototype does
 
@@ -15,7 +16,7 @@ A web workspace that shows 2D drawing sheets and the 3D building model side by s
 - 3D viewer with orbit and walk modes, eye-height setting, click-to-walk, keyboard and touch joystick.
 - A floor mini-map that tracks the camera, and 2D–3D sync.
 - Floor cut, layer switches, and two cafeteria design options.
-- A simulated **Send to Revit** panel. It shows the exact `createView` message from the spec and adds the new view with Undo.
+- A **Send to Revit** panel. It is simulated by default. Under More options it can connect to the real add-in (or the dev host), pair with the code Revit shows, and create, open and undo views.
 - Side-by-side and 4-pane layouts, plus Projects, Issues and Kiosk tabs.
 
 The building, project and issues are sample data. The 3D view uses a small built-in software renderer, so the file works offline.

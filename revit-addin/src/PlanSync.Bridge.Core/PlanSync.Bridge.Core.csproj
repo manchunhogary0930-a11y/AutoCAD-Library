@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- No package dependencies on purpose: the Revit add-in compiles these sources into its own DLL,
+       so nothing can clash with the assemblies Revit already loads. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>PlanSync.Bridge</RootNamespace>
+  </PropertyGroup>
+</Project>

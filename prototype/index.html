@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PlanSync drawings and model</title>
-<meta name="claude:search" content="A clickable prototype of a BIM workspace that shows a 2D drawing sheet beside a 3D building model. You pick sheets or saved 3D views, orbit or walk through the model at eye height, follow the camera on a floor-plan mini-map, mark up sheets, and send the current camera to Revit as a new perspective view with undo. It looks like a desktop web app with a sheet list, a plan viewer with a title block, and a shaded 3D view, in Traditional Chinese and English.">
+<meta name="claude:search" content="A clickable prototype of a BIM workspace that shows a 2D drawing sheet beside a 3D building model, with a simulated or real link to a local Revit add-in. You pick sheets or saved 3D views, orbit or walk through the model at eye height, follow the camera on a floor-plan mini-map, mark up sheets, and send the current camera to Revit as a new perspective view with undo. It looks like a desktop web app with a sheet list, a plan viewer with a title block, and a shaded 3D view, in Traditional Chinese and English.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
@@ -156,6 +156,9 @@ legend{font-weight:600;margin-bottom:2px}
 pre{margin:4px 0 0;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;overflow-x:auto;max-height:220px}
 .ft{font-size:12px;color:var(--mute);margin-top:4px}
 .offhint{font-size:12.5px;color:var(--mute)}
+.pair{display:grid;gap:6px}.pair label{font-size:12.5px;color:var(--mute)}.pair input{font-size:16px;flex:1;letter-spacing:.12em}
+.err{font-size:12.5px;color:#c0392b}.err:empty{display:none}
+.conn.wait{background:var(--soft);color:var(--warn)}
 .vf{position:absolute;left:10px;right:10px;bottom:8px;display:flex;justify-content:space-between;font-size:12px;color:#33405a;pointer-events:none}
 .vf span{background:rgb(255 255 255/.75);padding:2px 8px;border-radius:999px}
 .joy{position:absolute;left:18px;bottom:40px;width:120px;height:120px;border-radius:50%;background:rgb(11 13 20/.25);border:2px solid rgb(255 255 255/.7);touch-action:none}
@@ -312,14 +315,22 @@ dialog td{white-space:normal;padding:6px 8px}
       <div class="ov rv" id="rv" hidden>
        <div class="rvh"><b>送到 Revit</b><span class="conn" id="conn">已連線</span><button class="x" id="rvX" aria-label="關閉 Close">✕</button></div>
        <button class="pri" id="rvGo">建立 3D 視角 Create 3D view</button>
-       <div id="offHint" class="offhint" hidden>在 Revit 開啟模型，然後在「增益集 › PlanSync」按「連線」。 Open the model in Revit, then press Connect under Add-ins › PlanSync.</div>
+       <div id="offHint" class="offhint" hidden></div>
+       <div id="docLine" class="offhint" hidden></div>
+       <form id="rvPair" class="pair" hidden>
+        <label for="rvCode">配對碼 Pairing code <small>Revit › 增益集 Add-ins › PlanSync</small></label>
+        <div class="row"><input type="text" id="rvCode" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="482 913"><button class="btn" id="rvPairGo" type="submit">配對 Pair</button></div>
+        <div id="pairErr" class="err" role="alert"></div>
+       </form>
        <div id="rvRes" class="res" hidden>✓ 已建立 <b id="rvName"></b> · <button class="lnk" id="rvWarnBtn"></button><ul class="warns" id="rvWarn" hidden></ul></div>
        <details id="rvMore">
         <summary>更多選項 More options</summary>
+        <label>連接方式 Connection<select id="rvMode"><option value="sim">模擬 Simulated</option><option value="local">本機 Revit 外掛 Local Revit add-in</option></select></label>
+        <label id="rvUrlBox" hidden>外掛位址 Add-in address<input type="text" id="rvUrl" value="ws://127.0.0.1:47811/plansync"></label>
         <label>名稱前綴 Name prefix<input type="text" id="rvPrefix" value="IM-SAMPLE"></label>
         <label>視圖樣板 View template<select id="rvTpl"><option>3D - Presentation</option><option>3D - Coordination</option><option>無 None</option></select></label>
         <label class="ck"><input type="checkbox" id="rvCrop"> 裁切至剖切框 Crop to section box</label>
-        <label class="ck"><input type="checkbox" id="rvOff"> 模擬離線 Simulate offline</label>
+        <label class="ck" id="rvOffBox"><input type="checkbox" id="rvOff"> 模擬離線 Simulate offline</label>
         <div class="pl"><span>送出內容 Payload (createView)</span><button id="rvCopy">複製 Copy</button></div>
         <pre id="rvPay"></pre>
         <div class="ft" id="rvFt"></div>
@@ -350,7 +361,7 @@ dialog td{white-space:normal;padding:6px 8px}
    </section>
   </div>
  </div>
- <div class="sample">示範資料，非真實項目 · Sample project data for the prototype. Revit connection is simulated.</div>
+ <div class="sample">示範資料，非真實項目 · Sample project data for the prototype. Send to Revit is simulated unless you pick the local Revit add-in under More options.</div>
 </section>
 
 <section class="view" id="v-projects" hidden>
@@ -922,7 +933,7 @@ const RAIL=[['reset','重設視角 Reset view'],['walk','漫遊 Walk mode'],['cu
 $('#rail').innerHTML=RAIL.map(([k,t])=>`<button data-r="${k}" title="${t}" aria-label="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>${k==='revit'?'<span class="dot" id="rvDot"></span>':''}</button>`).join('');
 function railState(){const p=(k,v)=>$(`[data-r=${k}]`).setAttribute('aria-pressed',String(!!v));
  p('walk',S.cam.mode==='walk');p('cut',!!S.cut);p('furn',!S.hide.has('furn'));p('revit',S.rvOpen);p('layers',$('#layers').open);
- $('#rvDot').style.background=$('#rvOff').checked?'var(--mute)':'var(--ok)'}
+ $('#rvDot').style.background=linkView().ready?'var(--ok)':'var(--mute)'}
 $('#rail').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.r;
  if(k==='reset')setNav('home');
  if(k==='walk')setWalk(S.cam.mode!=='walk');
@@ -965,19 +976,34 @@ function cameraOut(){
 function mmdd(){const d=new Date();return String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')}
 function nextName(){const pre=($('#rvPrefix').value.trim()||'IM-SAMPLE').replace(/\s+/g,'-')+'-'+mmdd()+'-';
  let n=1;while(allViews().some(v=>v.name===pre+String(n).padStart(2,'0')))n++;return pre+String(n).padStart(2,'0')}
-function payload(){return{type:'createView',id:'req-'+(undoSt.length+1),name:{prefix:$('#rvPrefix').value.trim()||'IM-SAMPLE',date:mmdd()},camera:cameraOut(),
- options:{viewTemplate:$('#rvTpl').value.startsWith('無')?null:$('#rvTpl').value,cropToSectionBox:$('#rvCrop').checked}}}
+function payload(){const crop=$('#rvCrop').checked,o={viewTemplate:$('#rvTpl').value.startsWith('無')?null:$('#rvTpl').value};
+ if(crop&&S.cut)o.sectionBox={min:[-1,-1,-1],max:[BW+1,BD+1,+(fl(S.cut).lv+WH).toFixed(2)]};else o.cropToSectionBox=crop;
+ return{type:'createView',id:'req-'+(LINK.seq+1),name:{prefix:$('#rvPrefix').value.trim()||'IM-SAMPLE',date:mmdd()},camera:{...cameraOut(),units:'m',basis:'internal'},options:o}}
 function warnings(){const c=S.cam,w=[];
  if(c.mode==='walk')w.push(`視點高度 = ${c.floor} 樓面 + ${c.eyeH.toFixed(2)} m · Eye height = ${c.floor} level + ${c.eyeH.toFixed(2)} m`);
  else w.push(`環繞視角以透視相機送出，焦距 ${c.dist.toFixed(1)} m · Orbit camera sent as perspective, focal distance ${c.dist.toFixed(1)} m`);
  if($('#rvCrop').checked&&!S.cut)w.push('未啟用剖切框，已忽略裁切 · No section box active, crop ignored');
  if(!$('#rvTpl').value.startsWith('無'))w.push(`已套用視圖樣板「${$('#rvTpl').value}」 · View template applied`);
  return w}
+function linkView(){
+ if($('#rvMode').value!=='local'){const off=$('#rvOff').checked;return{ready:!off,badge:off?'未連線 Offline':'已連線 Connected',cls:off?'off':'',hint:off?'在 Revit 開啟模型，然後在「增益集 › PlanSync」按「連線」。 Open the model in Revit, then press Connect under Add-ins › PlanSync.':''}}
+ const st=LINK.status||{},L=LINK.state;
+ if(L==='connecting')return{badge:'連線中 Connecting…',cls:'wait',hint:''};
+ if(L==='pair')return{badge:'需要配對 Pairing needed',cls:'wait',pair:true,hint:''};
+ if(L==='ready'){
+  if(st.state!=='connected')return{badge:'未開啟專案 No project',cls:'wait',hint:'在 Revit 開啟一個專案。 Open a project in Revit.',doc:st.revit?'Revit '+st.revit:''};
+  if(st.readOnly)return{badge:'唯讀 Read-only',cls:'wait',hint:'這個專案是唯讀的，不能新增視角。 This project is read-only.',doc:docText(st)};
+  return{ready:true,badge:'已連線 Connected',cls:'',hint:'',doc:docText(st)}}
+ return{badge:'未連線 Offline',cls:'off',hint:'在 Revit 按「增益集 › PlanSync › 連線」，或執行開發主機 (dev host)。 In Revit press Add-ins › PlanSync › Connect, or run the dev host. 若此頁在 Claude 內開啟，請改用你電腦上的 prototype/index.html：Claude 內的頁面不能連到你的電腦。 Pages opened inside Claude cannot reach your computer, so open prototype/index.html locally.'};
+}
+const docText=st=>`Revit ${st.revit||''} · ${st.document||''}`;
 function rvRender(){
  const r=$('#rv');r.hidden=!S.rvOpen;$('#hint').hidden=S.cam.mode!=='walk'||S.rvOpen||hintDone;
- const off=$('#rvOff').checked,go=$('#rvGo');
- $('#conn').textContent=off?'未連線 Offline':'已連線 Connected';$('#conn').classList.toggle('off',off);$('#offHint').hidden=!off;
- go.disabled=off||S.revit==='busy';go.classList.toggle('busy',S.revit==='busy');
+ const lv=linkView(),go=$('#rvGo'),local=$('#rvMode').value==='local';
+ $('#conn').textContent=lv.badge;$('#conn').className='conn '+lv.cls;$('#offHint').textContent=lv.hint;$('#offHint').hidden=!lv.hint;
+ $('#docLine').textContent=lv.doc||'';$('#docLine').hidden=!lv.doc;$('#rvPair').hidden=!lv.pair;$('#pairErr').textContent=lv.pair?LINK.err:'';
+ $('#rvUrlBox').hidden=!local;$('#rvOffBox').hidden=local;
+ go.disabled=!lv.ready||S.revit==='busy';go.classList.toggle('busy',S.revit==='busy');
  go.textContent=S.revit==='busy'?'處理中… Processing…':S.revit==='done'?'在 Revit 開啟 Open in Revit':'建立 3D 視角 Create 3D view';
  const v=S.created;$('#rvRes').hidden=!(S.revit==='done'&&v);
  if(v){$('#rvName').textContent=v.name;$('#rvWarnBtn').textContent=`${v.warn.length} 則提醒 notes`;$('#rvWarn').innerHTML=v.warn.map(x=>`<li>${esc(x)}</li>`).join('')}
@@ -985,14 +1011,27 @@ function rvRender(){
 }
 function rvPay(){if(!S.rvOpen)return;const p=payload();$('#rvPay').textContent=JSON.stringify(p,null,2);
  $('#rvFt').textContent='Revit 內部單位為英尺 Revit internal units (ft): eye = ['+p.camera.eye.map(v=>(v/.3048).toFixed(3)).join(', ')+']'}
-$('#rvGo').onclick=()=>{
- if(S.revit==='done'){toast(`已在 Revit 開啟「${S.created.name}」（模擬）· Opened in Revit (simulated)`);return}
+const errText=r=>`${r.message||'失敗 Failed'} (${r.code})`;
+$('#rvGo').onclick=async()=>{
+ const local=$('#rvMode').value==='local';
+ if(S.revit==='done'){
+  if(!local||!S.created?.revitId){toast(`已在 Revit 開啟「${S.created.name}」（模擬）· Opened in Revit (simulated)`);return}
+  const r=await req('openView',{viewId:S.created.revitId});
+  toast(!r.ok?errText(r):r.foreground?`已在 Revit 開啟「${r.viewName}」 · Opened in Revit`:`已在 Revit 開啟「${r.viewName}」，請從工作列切換到 Revit · Opened; switch to Revit from the taskbar`);return}
  S.revit='busy';rvRender();
- setTimeout(()=>{if(S.revit!=='busy')return;const v=addUserView(nextName(),true);S.created=v;S.revit='done';rvRender()},1100);
+ if(!local){setTimeout(()=>{if(S.revit!=='busy')return;const v=addUserView(nextName(),true);S.created=v;S.revit='done';rvRender()},1100);return}
+ const body=payload(),r=await req('createView',body);
+ if(S.revit!=='busy')return;
+ if(!r.ok){S.revit='idle';rvRender();toast(errText(r));return}
+ const v=addUserView(r.viewName,true,{revitId:r.viewId,warn:r.warnings||[],payload:body});S.created=v;S.revit='done';rvRender();
 };
-function addUserView(name,revit){
- const v={id:'U'+Date.now(),name,zh:revit?'送到 Revit':'已儲存',en:'',user:true,cam:structuredClone(S.cam),cut:S.cut,thumb:thumbOf(S.cam),warn:revit?warnings():[],revit};
- act({label:'新增 3D 視角',do(){userViews.push(v);S.view=v.id;renderList();syncHeader()},undo(){userViews=userViews.filter(x=>x!==v);if(S.created===v){S.created=null;S.revit='idle';rvRender()}if(S.view===v.id)S.view=null;renderList();syncHeader()}});
+function addUserView(name,revit,x){
+ const v={id:'U'+Date.now(),name,zh:revit?'送到 Revit':'已儲存',en:'',user:true,cam:structuredClone(S.cam),cut:S.cut,thumb:thumbOf(S.cam),warn:x?.warn??(revit?warnings():[]),revit,revitId:x?.revitId??null,payload:x?.payload??null};
+ act({label:'新增 3D 視角',
+  do(){userViews.push(v);S.view=v.id;renderList();syncHeader();
+   if(v.revitGone){req('createView',v.payload).then(r=>{if(r.ok){v.revitId=r.viewId;v.name=r.viewName;v.revitGone=false;renderList();syncHeader();toast(`已在 Revit 重新建立「${r.viewName}」 · Recreated in Revit`)}else toast('Revit 未重新建立視角 Not recreated in Revit: '+errText(r))})}},
+  undo(){userViews=userViews.filter(x=>x!==v);if(S.created===v){S.created=null;S.revit='idle';rvRender()}if(S.view===v.id)S.view=null;renderList();syncHeader();
+   if(v.revitId&&!v.revitGone){v.revitGone=true;req('deleteView',{viewId:v.revitId}).then(r=>{if(!r.ok){v.revitGone=false;toast('Revit 內的視角未刪除 The view is still in Revit: '+errText(r))}})}}});
  toast(`已儲存：新增了 3D 視角「${name}」`,()=>undo());
  if(S.list!=='views'){S.list='views';renderList()}
  return v}
@@ -1002,6 +1041,40 @@ $('#rvWarnBtn').onclick=()=>{$('#rvWarn').hidden=!$('#rvWarn').hidden};
 $('#rvOff').addEventListener('change',()=>{if(S.revit==='busy')S.revit='idle';rvRender()});
 $('#rvCopy').onclick=()=>copy($('#rvPay').textContent);
 function copy(t){try{navigator.clipboard.writeText(t).then(()=>toast('已複製 Copied'),()=>toast('無法複製，請手動選取 Copy failed, select the text instead'))}catch{toast('無法複製 Copy failed')}}
+
+/* ---------------- link to the PlanSync Revit add-in (WebSocket) ---------------- */
+const LINK={ws:null,state:'off',status:null,pending:new Map(),seq:0,retry:0,err:'',rt:0};
+const TOKEN_KEY='plansync.bridgeToken';
+const tokenGet=()=>{try{return localStorage.getItem(TOKEN_KEY)}catch{return null}};
+const tokenSet=t=>{try{t?localStorage.setItem(TOKEN_KEY,t):localStorage.removeItem(TOKEN_KEY)}catch{}};
+function linkOpen(){
+ if($('#rvMode').value!=='local'||(LINK.ws&&LINK.ws.readyState<2))return;
+ LINK.state='connecting';rvRender();
+ let ws;try{ws=new WebSocket($('#rvUrl').value.trim())}catch(e){LINK.state='offline';rvRender();return}
+ LINK.ws=ws;
+ ws.onopen=()=>{LINK.retry=0;const t=tokenGet();if(t)hello({token:t});else{LINK.state='pair';LINK.err='';rvRender()}};
+ ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
+  if(m.type==='status'&&m.event){LINK.status=m;rvRender();return}
+  const p=LINK.pending.get(m.id);if(p){LINK.pending.delete(m.id);clearTimeout(p.t);p.res(m)}};
+ ws.onclose=()=>{if(LINK.ws!==ws)return;LINK.ws=null;
+  for(const p of LINK.pending.values()){clearTimeout(p.t);p.res({ok:false,code:'DISCONNECTED',message:'與 Revit 的連線中斷 Connection to Revit lost'})}
+  LINK.pending.clear();if($('#rvMode').value!=='local')return;
+  LINK.state='offline';rvRender();clearTimeout(LINK.rt);LINK.rt=setTimeout(linkOpen,Math.min(10000,1500*++LINK.retry))};
+}
+function linkClose(){clearTimeout(LINK.rt);const w=LINK.ws;LINK.ws=null;if(w)w.close();LINK.state='off';LINK.status=null}
+function req(type,body,timeout=35000){return new Promise(res=>{
+ if(!LINK.ws||LINK.ws.readyState!==1)return res({ok:false,code:'DISCONNECTED',message:'未連線到 Revit Not connected to Revit'});
+ const id='r'+ ++LINK.seq,t=setTimeout(()=>{LINK.pending.delete(id);res({ok:false,code:'TIMEOUT',message:'Revit 沒有回應 Revit did not answer'})},timeout);
+ LINK.pending.set(id,{res,t});LINK.ws.send(JSON.stringify({...body,type,id}))})}
+async function hello(cred){
+ const r=await req('hello',{client:'plansync-prototype',...cred});
+ if(r.ok){tokenSet(r.token);LINK.state='ready';LINK.status=r.status;LINK.err=''}
+ else{if(cred.token)tokenSet(null);if(LINK.ws){LINK.state='pair';LINK.err=cred.token?'':errText(r)}}
+ rvRender();return r}
+$('#rvPair').addEventListener('submit',e=>{e.preventDefault();const c=$('#rvCode').value.replace(/\D/g,'');if(c.length!==6){LINK.err='請輸入 6 位數字 Enter the 6 digits';rvRender();return}
+ hello({pairingCode:c}).then(r=>{if(r.ok){$('#rvCode').value='';toast('已與 Revit 配對 Paired with Revit')}})});
+$('#rvMode').addEventListener('change',()=>{S.revit='idle';$('#rvMode').value==='local'?linkOpen():linkClose();rvRender()});
+$('#rvUrl').addEventListener('change',()=>{linkClose();linkOpen()});
 
 /* ---------------- thumbnails ---------------- */
 const tcv=document.createElement('canvas');tcv.width=240;tcv.height=140;const tcx=tcv.getContext('2d');let TBUF=null;
@@ -1048,7 +1121,7 @@ $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)
 
 /* ---------------- boot ---------------- */
 new ResizeObserver(()=>poke()).observe($('#vp'));
-const KF=['kStart','kIdle','kWalk','kMark','kRevit','rvPrefix','rvTpl','rvCrop'];
+const KF=['kStart','kIdle','kWalk','kMark','kRevit','rvPrefix','rvTpl','rvCrop','rvMode','rvUrl'];
 function start(d){
  d=d||{};
  if(d.opt){S.opt=d.opt;$('#opt'+d.opt).checked=true}
@@ -1066,7 +1139,7 @@ function start(d){
  if(d.list)S.list=d.list;
  layout();uiWalk();rvRender();syncHeader();renderList();undoUI();
  if(d.tab)setTab(d.tab);
- requestAnimationFrame(frame);setTimeout(()=>makeThumbs(),300);
+ requestAnimationFrame(frame);setTimeout(()=>makeThumbs(),300);if($('#rvMode').value==='local')linkOpen();
 }
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({opt:S.opt,hide:[...S.hide],userViews,marks,sync:S.sync,layout:S.layout,sheet:S.sheet,cam:S.cam,cut:S.cut,view:S.view,list:S.list,tab:S.tab,
