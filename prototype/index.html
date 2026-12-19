@@ -1,0 +1,1078 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlanSync drawings and model</title>
+<meta name="claude:search" content="A clickable prototype of a BIM workspace that shows a 2D drawing sheet beside a 3D building model. You pick sheets or saved 3D views, orbit or walk through the model at eye height, follow the camera on a floor-plan mini-map, mark up sheets, and send the current camera to Revit as a new perspective view with undo. It looks like a desktop web app with a sheet list, a plan viewer with a title block, and a shaded 3D view, in Traditional Chinese and English.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#eef2ff,#0a0d18);--panel:light-dark(#ffffff,#121728);--ink:light-dark(#0b0d14,#e8ecf8);
+ --mute:light-dark(#596079,#9aa3bd);--line:light-dark(#d6dcef,#262d45);--acc:light-dark(#1240e0,#6a8bff);
+ --accInk:#fff;--sel:light-dark(#dfe6ff,#1c2754);--soft:light-dark(#f4f6fd,#171d33);--ok:light-dark(#0c8a45,#3ccf7e);
+ --warn:light-dark(#a35f00,#f0b247);--paper:light-dark(#ffffff,#eceae4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+h1,h2,.brand b{font-family:"Space Grotesk",Inter,"PingFang TC","Microsoft JhengHei",sans-serif}
+small,i.en{color:var(--mute);font-style:normal;font-size:13px}
+[hidden]{display:none!important}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:12px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.brand b{font-size:20px;letter-spacing:-.01em}
+.brand span{color:var(--mute);font-size:13px}
+.tabs{display:flex;gap:4px;margin:0 auto;padding:4px;border:1px solid var(--line);border-radius:999px;background:var(--soft);overflow-x:auto}
+.tabs button{border:0;background:none;border-radius:999px;padding:8px 14px;white-space:nowrap;min-height:40px}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--panel)}
+.tabs button[aria-selected=true] i.en{color:inherit;opacity:.75}
+.tr{display:flex;align-items:center;gap:6px}
+.tr select{max-width:200px}
+.av{width:36px;height:36px;border-radius:8px;background:var(--acc);color:var(--accInk);display:grid;place-items:center;font-weight:600;font-size:13px}
+
+/* generic controls */
+.btn,.ib,select,input[type=search],input[type=text],input[type=number]{border:1px solid var(--line);background:var(--panel);border-radius:8px;min-height:36px;padding:6px 10px}
+.ib{min-width:36px;padding:6px 8px;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.btn:hover,.ib:hover{border-color:var(--acc)}
+button:disabled{opacity:.4;cursor:default}
+.pri{background:var(--acc);color:var(--accInk);border:0;border-radius:8px;min-height:40px;padding:8px 14px;font-weight:600;width:100%}
+.pri.busy{background:var(--mute)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--soft)}
+.seg button{border:0;background:none;padding:6px 10px;min-height:34px;white-space:nowrap}
+.seg button.on{background:var(--ink);color:var(--panel)}
+.badge{display:inline-block;padding:3px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-acc{background:var(--acc);color:var(--accInk)}
+.b-warn{background:var(--warn);color:#fff}
+.sw{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;min-height:36px;background:var(--soft);white-space:nowrap;cursor:pointer}
+.sw input{appearance:none;width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;margin:0;cursor:pointer}
+.sw input::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+.sw input:checked{background:var(--acc)}.sw input:checked::after{left:14px}
+
+/* sub header */
+.view{flex:1;min-height:0;display:flex;flex-direction:column}
+.sub{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 16px}
+.sub h1{font-size:22px;margin:0 auto 0 0;line-height:1.1}
+.sub h1 small{font-family:Inter,sans-serif;font-weight:400;margin-left:6px}
+
+/* workspace */
+.work{flex:1;min-height:0;display:grid;grid-template-columns:270px minmax(0,1fr);gap:10px;padding:0 12px 12px}
+aside{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+.card.grow{flex:1 0 280px;display:flex;flex-direction:column;min-height:280px}
+.ch{display:flex;align-items:baseline;gap:6px;margin-bottom:8px}
+.seg2{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px}
+.seg2 button{border:1px solid var(--line);background:var(--soft);border-radius:8px;min-height:38px}
+.seg2 button.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.seg2 em{font-style:normal;font-size:12px;opacity:.7;margin-left:2px}
+#q{width:100%;margin-bottom:8px;font-size:16px}
+.list{list-style:none;margin:0;padding:0;overflow:auto;flex:1;min-height:0}
+.list li+li{margin-top:2px}
+.list button{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:6px;align-items:center;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:7px 6px;min-height:44px}
+.list button:hover{background:var(--soft)}
+.list button.on{background:var(--sel)}
+.list .no{font-family:"Space Grotesk",monospace;font-weight:600;font-size:13px}
+.list .nm span{display:block;font-size:12.5px;color:var(--mute)}
+.tag3{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--mute)}
+.vcards{display:grid;grid-template-columns:1fr;gap:6px}
+.vcards button{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:0;overflow:hidden}
+.vcards button.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset}
+.vcards img,.vcards .ph0{display:block;width:100%;aspect-ratio:12/7;object-fit:cover;background:var(--soft)}
+.vcards .cap{display:flex;justify-content:space-between;gap:6px;padding:6px 8px;font-size:12.5px}
+.vcards .cap b{font-family:"Space Grotesk",monospace;font-weight:600}
+.new{color:var(--acc);font-weight:600}
+.row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+#mini{display:block;width:100%;aspect-ratio:32/20;background:var(--paper);border-radius:8px;border:1px solid var(--line);cursor:crosshair}
+details.card summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:6px;min-height:28px}
+details.card summary::after{content:"+";margin-left:auto;color:var(--mute)}
+details[open].card summary::after{content:"−"}
+.ck{display:flex;align-items:center;gap:8px;min-height:34px}
+.ck input{width:18px;height:18px;accent-color:var(--acc)}
+fieldset{border:0;padding:0;margin:8px 0 0}
+legend{font-weight:600;margin-bottom:2px}
+
+/* panes */
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.panes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);grid-template-rows:minmax(0,1fr);gap:10px;min-height:0}
+.panes.quad{grid-template-rows:minmax(0,1.3fr) minmax(0,1fr)}
+.panes .q{display:none}
+.panes.quad .q{display:flex}
+.panes.max>.pane:not(.big){display:none!important}
+.panes.max{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.pane{display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:0}
+.ph{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line)}
+.ph .sn{font-family:"Space Grotesk",monospace;font-weight:600}
+.ph .st{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.pb{position:relative;flex:1;min-height:0}
+.pf{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-top:1px solid var(--line);font-size:13px;color:var(--mute)}
+.pf button{border:1px solid var(--line);background:var(--panel);border-radius:6px;min-height:32px;min-width:32px}
+.sheet{background:var(--soft);touch-action:none}
+.sheet svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.sheet.mark{cursor:crosshair}.sheet.meas{cursor:cell}.sheet.view{cursor:grab}
+
+/* 3d */
+.v3{display:flex}
+.vp{position:relative;flex:1;min-width:0;background:#cfdff0;touch-action:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#cv:active{cursor:grabbing}
+.rail{width:50px;border-left:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;overflow:auto}
+.rail button{width:40px;height:40px;border:1px solid transparent;background:none;border-radius:8px;display:grid;place-items:center;color:var(--ink);position:relative}
+.rail button:hover{border-color:var(--line)}
+.rail button[aria-pressed=true]{background:var(--sel);border-color:var(--acc);color:var(--acc)}
+.rail svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rail .dot{position:absolute;right:5px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--ok);border:2px solid var(--panel)}
+.ov{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgb(10 20 60/.16)}
+.nav{top:10px;right:10px;display:grid;grid-template-columns:repeat(4,auto);padding:3px;gap:2px}
+.nav button{border:0;background:none;border-radius:6px;min-width:36px;min-height:36px;font-size:13px}
+.nav button:hover{background:var(--soft)}
+.eye{top:58px;right:10px;padding:4px 4px 4px 10px;display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.eye select{min-height:32px;border:0;background:var(--soft)}
+.hint{top:10px;left:10px;right:180px;max-width:440px;padding:8px 10px;font-size:12.5px;background:rgb(11 13 20/.86);color:#fff;border:0}
+.hint b{color:#9fb4ff}
+.rv{top:10px;left:10px;width:min(330px,calc(100% - 20px));padding:12px;display:flex;flex-direction:column;gap:10px;max-height:calc(100% - 20px);overflow:auto;z-index:2}
+.rvh{display:flex;align-items:center;gap:8px}
+.rvh b{font-size:15px}
+.conn{font-size:12px;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok);font-weight:600}
+.conn::before{content:"● "}
+.conn.off{background:var(--soft);color:var(--mute)}
+.x{margin-left:auto;border:0;background:none;min-width:32px;min-height:32px;border-radius:6px;font-size:16px}
+.x:hover{background:var(--soft)}
+.res{font-size:13px;color:var(--ok)}
+.res b{color:var(--ink);font-family:"Space Grotesk",monospace}
+.lnk{border:0;background:none;color:var(--warn);text-decoration:underline;padding:0}
+.warns{margin:6px 0 0;padding-left:18px;color:var(--mute);font-size:12.5px}
+.rv details summary{cursor:pointer;font-size:13px;color:var(--mute);min-height:28px}
+.rv label:not(.ck){display:grid;gap:3px;font-size:12.5px;color:var(--mute);margin-top:8px}
+.rv label input,.rv label select{color:var(--ink);font-size:16px}
+.pl{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12.5px;color:var(--mute)}
+.pl button{border:1px solid var(--line);background:var(--panel);border-radius:6px;min-height:30px;padding:2px 8px}
+pre{margin:4px 0 0;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;overflow-x:auto;max-height:220px}
+.ft{font-size:12px;color:var(--mute);margin-top:4px}
+.offhint{font-size:12.5px;color:var(--mute)}
+.vf{position:absolute;left:10px;right:10px;bottom:8px;display:flex;justify-content:space-between;font-size:12px;color:#33405a;pointer-events:none}
+.vf span{background:rgb(255 255 255/.75);padding:2px 8px;border-radius:999px}
+.joy{position:absolute;left:18px;bottom:40px;width:120px;height:120px;border-radius:50%;background:rgb(11 13 20/.25);border:2px solid rgb(255 255 255/.7);touch-action:none}
+.joy i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgb(255 255 255/.85)}
+.menu{right:58px;bottom:10px;padding:4px;display:flex;flex-direction:column;min-width:220px;z-index:3}
+.menu button{border:0;background:none;text-align:left;padding:8px 10px;border-radius:6px;min-height:40px}
+.menu button:hover{background:var(--soft)}
+.info{padding:10px 12px;overflow:auto;font-size:13px}
+.info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0 0 10px}
+.info dt{color:var(--mute)}
+.info dd{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace}
+.info label{display:grid;gap:4px}
+.info input[type=range]{width:100%;accent-color:var(--acc)}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#14161f;color:#fff;border-radius:10px;padding:8px 8px 8px 14px;display:flex;align-items:center;gap:8px;box-shadow:0 8px 30px rgb(0 0 0/.3);z-index:20;max-width:calc(100% - 32px)}
+.toast button{border:1px solid #444b60;background:#232838;color:#fff;border-radius:6px;min-height:34px;padding:4px 10px}
+.toast .tx{border:0;background:none}
+
+/* other tabs */
+.page{padding:4px 16px 16px;overflow:auto;flex:1}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;max-width:1240px}
+.proj{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.proj h2{margin:0 0 4px;font-size:20px}
+.proj p{margin:0 0 12px;color:var(--mute)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;max-width:1240px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px}
+.st-open{color:var(--warn);font-weight:600}.st-rev{color:var(--acc);font-weight:600}.st-done{color:var(--ok);font-weight:600}
+.form{max-width:560px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
+.form label{display:grid;gap:4px}
+.form label.ck{display:flex}
+.form input,.form select{font-size:16px}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);padding:18px;max-width:min(560px,calc(100% - 32px))}
+dialog::backdrop{background:rgb(10 13 24/.45)}
+dialog h2{margin:0 0 10px;font-size:20px}
+dialog table{border:0}
+dialog td{white-space:normal;padding:6px 8px}
+.sample{font-size:12px;color:var(--mute);padding:0 16px 8px}
+
+@media (max-width:900px){
+ body{overflow:auto;height:auto}
+ html{height:auto}
+ .view{flex:none}
+ .work{grid-template-columns:minmax(0,1fr)}
+ aside{order:2;overflow:visible}
+ .panes,.panes.quad{grid-template-columns:minmax(0,1fr);grid-template-rows:none}
+ .pane{height:auto}
+ #p3d{order:-1}
+ #p3d .pb{height:min(68vh,560px);flex:none}
+ #pSheet .pb,#pSheet2 .pb{height:380px;flex:none}
+ .panes .q{display:none!important}
+ #layoutSeg{display:none}
+ .hint{top:108px;right:10px}
+ .tabs i.en,.tr .lbl{display:none}
+ .top{flex-wrap:wrap}
+ .tabs{order:3;width:100%;margin:0}
+ .tr{margin-left:auto}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="brand"><b>PlanSync</b><span>圖模同步</span></div>
+ <nav class="tabs" id="tabs" role="tablist" aria-label="主要分頁 Main tabs">
+  <button role="tab" data-tab="projects" aria-selected="false">專案 <i class="en">Projects</i></button>
+  <button role="tab" data-tab="issues" aria-selected="false">議題 <i class="en">Issues</i></button>
+  <button role="tab" data-tab="model" aria-selected="true">圖面與模型 <i class="en">Drawings &amp; model</i></button>
+  <button role="tab" data-tab="kiosk" aria-selected="false">展示站設定 <i class="en">Kiosk</i></button>
+ </nav>
+ <div class="tr">
+  <select id="projSel" aria-label="專案 Project"><option>示範大樓 Sample Tower</option><option>海濱辦公室 Harbour Office</option></select>
+  <button class="ib" id="undo" title="復原 Undo (Ctrl+Z)" disabled>↶ <span class="lbl">復原</span></button>
+  <button class="ib" id="redo" title="重做 Redo (Ctrl+Shift+Z)" disabled>↷ <span class="lbl">重做</span></button>
+  <button class="ib" id="helpBtn" title="說明 Help">? <span class="lbl">說明</span></button>
+  <span class="av" title="使用者 User">PS</span>
+ </div>
+</header>
+
+<section class="view" id="v-model">
+ <div class="sub">
+  <h1>圖面與模型<small>Drawings &amp; model</small></h1>
+  <div class="bar">
+   <div class="seg" id="layoutSeg" role="group" aria-label="版面 Layout"><button data-l="two" class="on">左右 Side by side</button><button data-l="quad">四格 4-pane</button></div>
+   <span class="badge b-warn">進行中</span><small>基本設計 Basic design</small>
+   <button class="btn" id="tplBtn">管理提送模板</button>
+  </div>
+ </div>
+ <div class="work">
+  <aside id="side">
+   <div class="card grow">
+    <div class="seg2" role="tablist">
+     <button id="tSheets" class="on" role="tab">圖紙 Sheets <em id="nS"></em></button>
+     <button id="t3d" role="tab">3D 視角 <em id="n3"></em></button>
+    </div>
+    <input id="q" type="search" placeholder="搜尋編號或名稱 Search" aria-label="搜尋 Search">
+    <ul class="list" id="list"></ul>
+   </div>
+   <div class="card">
+    <div class="ch"><b>樓層索引</b><small>Floor index</small></div>
+    <div class="row"><select id="floorSel" aria-label="樓層 Floor"></select><small id="eyeTag"></small></div>
+    <svg id="mini" viewBox="-1 -1 32 20" role="img" aria-label="樓層小地圖，點擊走到該處 Floor mini-map, click to walk there"></svg>
+   </div>
+   <details class="card" id="layers">
+    <summary><b>圖層與設計選項</b><small>Layers &amp; options</small></summary>
+    <label class="ck"><input type="checkbox" id="lyFurn" checked> 家具 Furniture</label>
+    <label class="ck"><input type="checkbox" id="lyLight" checked> 燈具 Lighting</label>
+    <label class="ck"><input type="checkbox" id="lyPlant" checked> 植栽 Planting</label>
+    <label class="ck"><input type="checkbox" id="lyGlass" checked> 玻璃 Glazing</label>
+    <fieldset>
+     <legend>餐廳設計選項 Cafeteria option</legend>
+     <label class="ck"><input type="radio" name="opt" id="optA" value="A" checked> 方案 A：圓桌 Round tables</label>
+     <label class="ck"><input type="radio" name="opt" id="optB" value="B"> 方案 B：長桌 Long tables</label>
+    </fieldset>
+   </details>
+  </aside>
+
+  <div class="panes" id="panes">
+   <section class="pane" id="pSheet" aria-label="圖紙 Sheet">
+    <header class="ph">
+     <span class="sn" id="sNo"></span><span class="st" id="sTitle"></span>
+     <button class="ib" id="sPrev" aria-label="上一張 Previous sheet">‹</button>
+     <button class="ib" id="sNext" aria-label="下一張 Next sheet">›</button>
+     <div class="seg" id="sMode" role="group" aria-label="模式 Mode">
+      <button data-m="view" class="on">瀏覽</button><button data-m="mark">畫記</button><button data-m="meas">量度</button>
+     </div>
+     <button class="ib" id="sMax" aria-label="放大窗格 Expand pane">⤢</button>
+    </header>
+    <div class="pb sheet view" id="sBody"><svg id="sheet" viewBox="0 0 420 297" aria-label="圖紙 Sheet"></svg></div>
+    <footer class="pf">
+     <button id="zOut" aria-label="縮小 Zoom out">−</button><span id="zPct">—</span><button id="zIn" aria-label="放大 Zoom in">+</button>
+     <button id="zFit">適合畫面 Fit</button><button id="z100">100%</button><span id="sHint"></span>
+    </footer>
+   </section>
+
+   <section class="pane" id="p3d" aria-label="3D 模型 3D model">
+    <header class="ph">
+     <span class="badge b-acc">模型 3D</span><span class="st" id="syncTxt"></span>
+     <label class="sw"><input type="checkbox" id="sync" checked> 3D 同步</label>
+     <label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">+ 上傳<input type="file" id="upl" hidden></label>
+     <button class="ib" id="vMax" aria-label="放大窗格 Expand pane">⤢</button>
+    </header>
+    <div class="pb v3">
+     <div class="vp" id="vp">
+      <canvas id="cv" tabindex="0" aria-label="3D 模型檢視 3D model view"></canvas>
+      <div class="ov hint" id="hint" hidden><b>操作</b> WASD 移動 · 拖曳轉頭 · 點地面走過去 ｜ 手機：搖桿移動、拖曳畫面轉頭<br><span style="opacity:.8">WASD to move · drag to turn · click the floor to walk there · touch: joystick + drag</span></div>
+      <div class="ov nav" role="group" aria-label="視角 Views">
+       <button id="nHome" title="主視角 Home">⌂</button><button id="nFront" title="前 Front">前</button><button id="nRight" title="右 Right">右</button><button id="nTop" title="上 Top">上</button>
+      </div>
+      <label class="ov eye" id="eyeBox" hidden>人視高 <select id="eyeH">
+       <option value="1.2">120 cm</option><option value="1.5">150 cm</option><option value="1.6" selected>160 cm</option><option value="1.7">170 cm</option><option value="1.8">180 cm</option></select></label>
+      <div class="ov rv" id="rv" hidden>
+       <div class="rvh"><b>送到 Revit</b><span class="conn" id="conn">已連線</span><button class="x" id="rvX" aria-label="關閉 Close">✕</button></div>
+       <button class="pri" id="rvGo">建立 3D 視角 Create 3D view</button>
+       <div id="offHint" class="offhint" hidden>在 Revit 開啟模型，然後在「增益集 › PlanSync」按「連線」。 Open the model in Revit, then press Connect under Add-ins › PlanSync.</div>
+       <div id="rvRes" class="res" hidden>✓ 已建立 <b id="rvName"></b> · <button class="lnk" id="rvWarnBtn"></button><ul class="warns" id="rvWarn" hidden></ul></div>
+       <details id="rvMore">
+        <summary>更多選項 More options</summary>
+        <label>名稱前綴 Name prefix<input type="text" id="rvPrefix" value="IM-SAMPLE"></label>
+        <label>視圖樣板 View template<select id="rvTpl"><option>3D - Presentation</option><option>3D - Coordination</option><option>無 None</option></select></label>
+        <label class="ck"><input type="checkbox" id="rvCrop"> 裁切至剖切框 Crop to section box</label>
+        <label class="ck"><input type="checkbox" id="rvOff"> 模擬離線 Simulate offline</label>
+        <div class="pl"><span>送出內容 Payload (createView)</span><button id="rvCopy">複製 Copy</button></div>
+        <pre id="rvPay"></pre>
+        <div class="ft" id="rvFt"></div>
+       </details>
+      </div>
+      <div class="joy" id="joy" hidden><i></i></div>
+      <div class="ov menu" id="menu" hidden>
+       <button id="mSave">儲存目前視角 Save current view</button>
+       <button id="mCopy">複製相機座標 Copy camera JSON</button>
+       <button id="mHelp">操作說明 Controls</button>
+      </div>
+      <div class="vf"><span>工作版 · 內部檢視 Working copy</span><span>單位 m</span></div>
+     </div>
+     <div class="rail" id="rail" role="toolbar" aria-label="3D 工具 3D tools" aria-orientation="vertical"></div>
+    </div>
+   </section>
+
+   <section class="pane q" id="pSheet2" aria-label="第二張圖紙 Second sheet">
+    <header class="ph"><span class="sn" id="s2No"></span><span class="st" id="s2Title"></span></header>
+    <div class="pb sheet view" id="s2Body"><svg id="sheet2" viewBox="0 0 420 297"></svg></div>
+   </section>
+   <section class="pane q" id="pInfo" aria-label="相機 Camera">
+    <header class="ph"><span class="st"><b>相機屬性</b> Camera properties</span></header>
+    <div class="pb info">
+     <dl id="camDl"></dl>
+     <label>視野 Field of view <output id="fovO">70°</output><input type="range" id="fov" min="40" max="100" value="70"></label>
+    </div>
+   </section>
+  </div>
+ </div>
+ <div class="sample">示範資料，非真實項目 · Sample project data for the prototype. Revit connection is simulated.</div>
+</section>
+
+<section class="view" id="v-projects" hidden>
+ <div class="sub"><h1>專案<small>Projects</small></h1></div>
+ <div class="page"><div class="grid2" id="projList"></div></div>
+</section>
+<section class="view" id="v-issues" hidden>
+ <div class="sub"><h1>議題<small>Issues</small></h1></div>
+ <div class="page"><div class="scroll"><table><thead><tr><th>編號 No.</th><th>標題 Title</th><th>狀態 Status</th><th>負責人 Assignee</th><th>圖紙 Sheet</th><th></th></tr></thead><tbody id="issueRows"></tbody></table></div></div>
+</section>
+<section class="view" id="v-kiosk" hidden>
+ <div class="sub"><h1>展示站設定<small>Kiosk settings</small></h1></div>
+ <div class="page">
+  <form class="form" id="kForm">
+   <label>起始視角 Start view<select id="kStart"></select></label>
+   <label>閒置重設（分鐘）Reset after idle (minutes)<input type="number" id="kIdle" min="1" max="60" value="3"></label>
+   <label class="ck"><input type="checkbox" id="kWalk" checked> 允許漫遊 Allow walk mode</label>
+   <label class="ck"><input type="checkbox" id="kMark"> 允許畫記 Allow markup</label>
+   <label class="ck"><input type="checkbox" id="kRevit"> 顯示「送到 Revit」 Show Send to Revit</label>
+   <button class="pri" type="submit" style="width:auto;justify-self:start">儲存 Save</button>
+  </form>
+ </div>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<dialog id="help">
+ <h2>操作說明 Controls</h2>
+ <div class="scroll"><table><tbody>
+  <tr><td><b>環繞 Orbit</b></td><td>拖曳旋轉 · 右鍵或 Shift 拖曳平移 · 滾輪縮放<br><small>Drag to orbit · right-drag or Shift-drag to pan · wheel to zoom</small></td></tr>
+  <tr><td><b>漫遊 Walk</b></td><td>WASD / 方向鍵移動 · Shift 加速 · 拖曳轉頭 · 點地面走過去<br><small>WASD or arrows to move · Shift for speed · drag to turn · click the floor to walk there</small></td></tr>
+  <tr><td><b>觸控 Touch</b></td><td>搖桿移動 · 單指拖曳轉頭 · 雙指縮放<br><small>Joystick to move · one-finger drag to turn · pinch to zoom</small></td></tr>
+  <tr><td><b>圖紙 Sheet</b></td><td>拖曳平移 · 滾輪縮放 · 畫記與量度模式<br><small>Drag to pan · wheel to zoom · Markup and Measure modes</small></td></tr>
+  <tr><td><b>快捷鍵 Keys</b></td><td>Ctrl+Z 復原 · Ctrl+Shift+Z 重做 · W 開關漫遊（游標在 3D 上）<br><small>Undo · Redo · toggle walk (with 3D focused)</small></td></tr>
+ </tbody></table></div>
+ <form method="dialog" style="margin-top:12px"><button class="pri" style="width:auto">關閉 Close</button></form>
+</dialog>
+
+<script>
+{
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const R2D=180/Math.PI;
+
+/* ---------------- building data (sample) ---------------- */
+const BW=30, BD=18, WH=3.4;
+const FLOORS=[{id:'1F',zh:'一樓',lv:0},{id:'2F',zh:'二樓',lv:3.6},{id:'RF',zh:'屋頂',lv:7.2}];
+const fIdx=id=>FLOORS.findIndex(f=>f.id===id);
+const fl=id=>FLOORS[fIdx(id)];
+const winsAlong=(L,skip=[])=>{const o=[];for(let c=1.5;c<L;c+=3)if(!skip.some(s=>Math.abs(s-c)<1.6))o.push({c,w:1.8,k:'win'});return o};
+const ring=(h,t,ext,door)=>[
+ {x0:0,y0:0,x1:BW,y1:0,t,h,ext,open:ext?winsAlong(BW,door?[22.5]:[]).concat(door?[{c:22.5,w:2.4,k:'door'}]:[]):[]},
+ {x0:0,y0:BD,x1:BW,y1:BD,t,h,ext,open:ext?winsAlong(BW):[]},
+ {x0:0,y0:0,x1:0,y1:BD,t,h,ext,open:ext?winsAlong(BD):[]},
+ {x0:BW,y0:0,x1:BW,y1:BD,t,h,ext,open:ext?winsAlong(BD,[13.5,16.5,10.5]):[]}];
+
+function chairsRound(x,y,items){for(let i=0;i<4;i++){const a=i*Math.PI/2+Math.PI/4;items.push({k:'chair',x:x+Math.cos(a)*.95,y:y+Math.sin(a)*.95,a:a+Math.PI})}}
+function plan(id,opt){
+ const P={walls:[],items:[],labels:[]};
+ if(id==='1F'||id==='2F'){
+  P.walls.push(...ring(WH,.25,true,id==='1F'));
+  P.walls.push({x0:24,y0:10,x1:24,y1:BD,t:.15,h:WH});
+  P.items.push({k:'stair',x0:25,y0:10.6,x1:29,y1:17.4});
+  P.labels.push({x:27,y:14,zh:'樓梯',en:'Stair'});
+ }
+ if(id==='1F'){
+  P.walls.push({x0:16,y0:0,x1:16,y1:BD,t:.12,h:WH,open:[{c:5,w:1.8,k:'door'},{c:13,w:1.8,k:'door'}]});
+  P.walls.push({x0:16,y0:10,x1:BW,y1:10,t:.12,h:WH,open:[{c:4,w:1.2,k:'door'},{c:11,w:1.2,k:'door'}]});
+  P.items.push({k:'counter',x0:2,y0:15.8,x1:12,y1:16.6});
+  P.items.push({k:'sofa',x0:.2,y0:1.4,x1:.95,y1:14.4});
+  P.items.push({k:'desk',x0:19,y0:2.5,x1:23.5,y1:3.3});
+  P.items.push({k:'planter',x0:27,y0:1,x1:29.2,y1:2.2});
+  if(opt==='A'){for(const x of[4,8,12])for(const y of[3.5,8,12.5]){P.items.push({k:'rtable',x,y,r:.6},{k:'lamp',x,y});chairsRound(x,y,P.items)}}
+  else{for(const x of[4.6,11])for(const y of[3.5,8,12.5]){P.items.push({k:'ltable',x0:x-1.6,y0:y-.45,x1:x+1.6,y1:y+.45},{k:'lamp',x:x-.8,y},{k:'lamp',x:x+.8,y});for(const dx of[-1.05,0,1.05]){P.items.push({k:'chair',x:x+dx,y:y-.8,a:Math.PI/2},{k:'chair',x:x+dx,y:y+.8,a:-Math.PI/2})}}}
+  P.labels.push({x:8,y:14.6,zh:'餐廳',en:'Cafeteria'},{x:22,y:6,zh:'大堂',en:'Lobby'},{x:20,y:14,zh:'會議室',en:'Meeting'});
+ }
+ if(id==='2F'){
+  P.walls.push({x0:0,y0:12,x1:24,y1:12,t:.12,h:WH,open:[{c:5,w:1.2,k:'door'},{c:17,w:1.2,k:'door'}]});
+  P.walls.push({x0:10,y0:12,x1:10,y1:BD,t:.12,h:WH});
+  P.walls.push({x0:24,y0:10,x1:BW,y1:10,t:.12,h:WH,open:[{c:3,w:1.2,k:'door'}]});
+  for(const x of[3,7,11,15,19])for(const y of[3,7]){P.items.push({k:'desk',x0:x-.8,y0:y-.8,x1:x+.8,y1:y},{k:'desk',x0:x-.8,y0:y,x1:x+.8,y1:y+.8},{k:'ochair',x,y:y-1.3,a:Math.PI/2},{k:'ochair',x,y:y+1.3,a:-Math.PI/2},{k:'lamp',x,y})}
+  P.items.push({k:'ltable',x0:3.5,y0:14.4,x1:6.5,y1:15.6},{k:'ltable',x0:15,y0:14.4,x1:19,y1:15.6});
+  for(const x of[4,5,6])P.items.push({k:'ochair',x,y:13.7,a:Math.PI/2},{k:'ochair',x,y:16.3,a:-Math.PI/2});
+  for(const x of[15.5,16.5,17.5,18.5])P.items.push({k:'ochair',x,y:13.7,a:Math.PI/2},{k:'ochair',x,y:16.3,a:-Math.PI/2});
+  P.labels.push({x:12,y:10.4,zh:'開放辦公區',en:'Open office'},{x:5,y:17,zh:'會議室 A',en:'Meeting A'},{x:17,y:17,zh:'會議室 B',en:'Meeting B'});
+ }
+ if(id==='RF'){
+  P.walls.push(...ring(1.1,.25,false,false));
+  P.walls.push({x0:24,y0:10,x1:BW,y1:10,t:.2,h:3,open:[{c:3,w:1.2,k:'door'}]},{x0:24,y0:10,x1:24,y1:BD,t:.2,h:3});
+  P.items.push({k:'green',x0:1.5,y0:1.5,x1:19,y1:16.5},{k:'deck',x0:19.6,y0:1.5,x1:23.2,y1:16.5},{k:'hut',x0:24,y0:10,x1:BW,y1:BD});
+  for(const b of[[5,4,0],[11,4,0],[5,10,0],[11,10,0],[16.5,7,Math.PI/2]])P.items.push({k:'bench',x:b[0],y:b[1],a:b[2]});
+  for(const y of[2.5,7,11.5])P.items.push({k:'planter',x0:20.2,y0:y,x1:22.6,y1:y+3});
+  P.items.push({k:'tree',x:8,y:7,r:1.2},{k:'tree',x:14,y:13.5,r:1});
+  P.labels.push({x:10,y:15,zh:'屋頂花園',en:'Roof garden'});
+ }
+ return P;
+}
+const SITE_TREES=[-8,-1,6,13,20,27,34,41].map(x=>({x,y:-2.4}));
+
+/* ---------------- 3D geometry ---------------- */
+let TV,TN,TC,TF,TO,FN,FO,OBJ,ACT=new Int32Array(0);
+const LIGHT=(()=>{const v=[.45,-.55,.7],l=Math.hypot(...v);return v.map(a=>a/l)})();
+const hex=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+const pack=(r,g,b)=>(255<<24)|(Math.min(255,b|0)<<16)|(Math.min(255,g|0)<<8)|Math.min(255,r|0);
+function buildScene(){
+ const tv=[],tn=[],tc=[],tf=[],to=[],fn=[],fo=[],objs=[];
+ const obj=(f,cat)=>{objs.push({f,cat});return objs.length-1};
+ const poly=(pts,n,col,o)=>{const f=fn.length;fn.push(...n);fo.push(o);const c=hex(col);
+  const s=Math.min(1.05,.5+.22*(n[2]*.5+.5)+.33*Math.max(0,n[0]*LIGHT[0]+n[1]*LIGHT[1]+n[2]*LIGHT[2]));
+  const px=pack(c[0]*s,c[1]*s,c[2]*s);
+  for(let i=1;i<pts.length-1;i++){tv.push(...pts[0],...pts[i],...pts[i+1]);tn.push(...n);tc.push(px);tf.push(f);to.push(o)}};
+ const box=(x0,y0,z0,x1,y1,z1,col,o)=>{const c=typeof col==='string'?{t:col,b:col,s:col}:col;
+  poly([[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],[0,0,1],c.t,o);
+  poly([[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]],[0,0,-1],c.b,o);
+  poly([[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]],[0,-1,0],c.s,o);
+  poly([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]],[0,1,0],c.s,o);
+  poly([[x0,y0,z0],[x0,y1,z0],[x0,y1,z1],[x0,y0,z1]],[-1,0,0],c.s,o);
+  poly([[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],[1,0,0],c.s,o)};
+ const rbox=(cx,cy,w,d,z0,z1,a,col,o)=>{const ca=Math.cos(a),sa=Math.sin(a);
+  const P=(u,v,z)=>[cx+u*ca-v*sa,cy+u*sa+v*ca,z];const hw=w/2,hd=d/2;
+  const c=[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]];
+  poly(c.map(p=>P(p[0],p[1],z1)),[0,0,1],col,o);poly(c.map(p=>P(p[0],p[1],z0)),[0,0,-1],col,o);
+  for(let i=0;i<4;i++){const p=c[i],q=c[(i+1)%4];const mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,l=Math.hypot(mx,my);
+   const n=[(mx*ca-my*sa)/l,(mx*sa+my*ca)/l,0];poly([P(p[0],p[1],z0),P(q[0],q[1],z0),P(q[0],q[1],z1),P(p[0],p[1],z1)],n,col,o)}};
+ const prism=(cx,cy,r,z0,z1,n,col,o,top)=>{const pts=[];for(let i=0;i<n;i++){const a=i/n*2*Math.PI;pts.push([cx+Math.cos(a)*r,cy+Math.sin(a)*r])}
+  poly(pts.map(p=>[p[0],p[1],z1]),[0,0,1],top||col,o);poly(pts.map(p=>[p[0],p[1],z0]),[0,0,-1],col,o);
+  for(let i=0;i<n;i++){const p=pts[i],q=pts[(i+1)%n],a=(i+.5)/n*2*Math.PI;poly([[p[0],p[1],z0],[q[0],q[1],z0],[q[0],q[1],z1],[p[0],p[1],z1]],[Math.cos(a),Math.sin(a),0],col,o)}};
+ const tree=(x,y,z,k,o)=>{prism(x,y,.14*k,z,z+2.2*k,6,'#7a5a3e',o);prism(x,y,1.4*k,z+1.8*k,z+3.6*k,9,'#6c9a4a',o);prism(x,y,.95*k,z+3.6*k,z+4.7*k,9,'#7fae58',o)};
+
+ // site
+ const site=obj(-1,'site');
+ box(-70,-70,-.4,100,90,-.06,'#c3d0ad',site);
+ box(-70,-15,-.06,100,-5,-.03,'#8b8f96',site);
+ box(-70,-5,-.06,100,-.3,.0,'#dad5cb',site);
+ box(20.6,-.3,-.06,24.4,0,.0,'#dad5cb',site);
+ const st=obj(-1,'plant');for(const t of SITE_TREES)tree(t.x,t.y,0,1,st);
+ for(const x of[-30,55])for(const y of[5,25])box(x,y,0,x+14,y+10,6+((x+y)%9),'#d9d3c8',site);
+
+ FLOORS.forEach((F,fi)=>{
+  const lv=F.lv, P=plan(F.id,S.opt);
+  const so=obj(fi,'str');
+  box(0,0,lv-.2,BW,BD,lv,{t:fi===2?'#b9b6ad':fi===1?'#d3d6db':'#d9d4ca',b:'#efefeb',s:'#c9c3b8'},so);
+  for(const w of P.walls){
+   const o=obj(fi,'str'), go=obj(fi,'glass'), along=w.y0===w.y1, L=along?w.x1-w.x0:w.y1-w.y0, t=w.t/2;
+   const col=w.ext?'#e6e0d4':fi===2?'#e6e0d4':'#f2f1ec', spand=w.ext?'#b8a58c':col;
+   const seg=(a,b,z0,z1,c,oo)=>along?box(w.x0+a,w.y0-t,lv+z0,w.x0+b,w.y0+t,lv+z1,c,oo):box(w.x0-t,w.y0+a,lv+z0,w.x0+t,w.y0+b,lv+z1,c,oo);
+   const thin=(a,b,z0,z1,c,oo)=>along?box(w.x0+a,w.y0-.02,lv+z0,w.x0+b,w.y0+.02,lv+z1,c,oo):box(w.x0-.02,w.y0+a,lv+z0,w.x0+.02,w.y0+b,lv+z1,c,oo);
+   for(const p of wallParts(w,L)){
+    if(p.k==='solid')seg(p.a,p.b,0,w.h,col,o);
+    else if(p.k==='win'){seg(p.a,p.b,0,.9,spand,o);seg(p.a,p.b,2.5,w.h,spand,o);thin(p.a,p.b,.9,2.5,'#8fb4cf',go)}
+    else if(w.h>2.2)seg(p.a,p.b,2.2,w.h,col,o);
+   }
+  }
+  for(const it of P.items){
+   const k=it.k;
+   if(k==='rtable'){const o=obj(fi,'furn');prism(it.x,it.y,it.r,lv+.72,lv+.76,14,'#f4f3ef',o);box(it.x-.04,it.y-.04,lv,it.x+.04,it.y+.04,lv+.72,'#4b4f57',o)}
+   else if(k==='ltable'){const o=obj(fi,'furn');box(it.x0,it.y0,lv+.72,it.x1,it.y1,lv+.76,'#f1ede4',o);for(const x of[it.x0+.1,it.x1-.14])box(x,it.y0+.1,lv,x+.04,it.y1-.1,lv+.72,'#4b4f57',o)}
+   else if(k==='chair'||k==='ochair'){const o=obj(fi,'furn'),c=k==='chair'?'#efd665':'#3b4252',ca=Math.cos(it.a),sa=Math.sin(it.a);
+    rbox(it.x,it.y,.46,.46,lv+.43,lv+.48,it.a,c,o);rbox(it.x-ca*.21,it.y-sa*.21,.05,.46,lv+.48,lv+.92,it.a,c,o);rbox(it.x,it.y,.05,.05,lv,lv+.43,0,'#4b4f57',o)}
+   else if(k==='lamp'){const o=obj(fi,'light');prism(it.x,it.y,.34,lv+2.7,lv+2.84,10,'#2d3038',o);box(it.x-.01,it.y-.01,lv+2.84,it.x+.01,it.y+.01,lv+WH,'#2d3038',o)}
+   else if(k==='sofa'){const o=obj(fi,'furn');box(it.x0,it.y0,lv,it.x1,it.y1,lv+.45,'#d0573a',o);box(it.x0,it.y0,lv+.45,it.x0+.22,it.y1,lv+1,'#c24c31',o)}
+   else if(k==='counter'){const o=obj(fi,'furn');box(it.x0,it.y0,lv,it.x1,it.y1,lv+1,{t:'#ece7df',b:'#b98a5a',s:'#b98a5a'},o)}
+   else if(k==='desk'){const o=obj(fi,'furn');box(it.x0,it.y0,lv+.72,it.x1,it.y1,lv+.75,'#f4f3ef',o);box(it.x0,it.y0,lv,it.x0+.04,it.y1,lv+.72,'#9aa0aa',o);box(it.x1-.04,it.y0,lv,it.x1,it.y1,lv+.72,'#9aa0aa',o)}
+   else if(k==='stair'){const o=obj(fi,'str'),n=18,d=(it.y1-it.y0)/n;for(let i=0;i<n;i++)box(it.x0,it.y0+i*d,lv,it.x1,it.y0+(i+1)*d,lv+.2*(i+1)-(i===n-1?.21:0),{t:'#d8d4cc',b:'#c9c3b8',s:'#c9c3b8'},o)}
+   else if(k==='green'){const o=obj(fi,'plant');box(it.x0,it.y0,lv,it.x1,it.y1,lv+.14,{t:'#86a95c',b:'#6b4f36',s:'#6b4f36'},o)}
+   else if(k==='deck'){const o=obj(fi,'str');box(it.x0,it.y0,lv,it.x1,it.y1,lv+.08,'#b7956b',o)}
+   else if(k==='hut'){const o=obj(fi,'str');box(it.x0,it.y0,lv+3,it.x1,it.y1,lv+3.2,'#cfc9be',o)}
+   else if(k==='bench'){const o=obj(fi,'furn'),ca=Math.cos(it.a),sa=Math.sin(it.a);rbox(it.x,it.y,1.7,.45,lv+.56,lv+.61,it.a,'#7a5c42',o);rbox(it.x-sa*.2,it.y+ca*.2,1.7,.05,lv+.61,lv+1,it.a,'#7a5c42',o);for(const s of[-.7,.7])rbox(it.x+ca*s,it.y+sa*s,.06,.42,lv+.14,lv+.56,it.a,'#33363d',o)}
+   else if(k==='planter'){const o=obj(fi,'plant');box(it.x0,it.y0,lv,it.x1,it.y1,lv+.6,{t:'#6f9a4a',b:'#8d8a83',s:'#8d8a83'},o)}
+   else if(k==='tree'){tree(it.x,it.y,lv+.14,it.r*.7,obj(fi,'plant'))}
+  }
+ });
+ TV=new Float32Array(tv);TN=new Float32Array(tn);TC=new Uint32Array(tc);TF=new Int32Array(tf);TO=new Int32Array(to);FN=new Float32Array(fn);FO=new Int32Array(fo);OBJ=objs;
+ refreshVis();
+}
+function wallParts(w,L){const ops=(w.open||[]).slice().sort((p,q)=>p.c-q.c),out=[];let cur=0;
+ for(const o of ops){const a=o.c-o.w/2,b=o.c+o.w/2;if(a>cur)out.push({a:cur,b:a,k:'solid'});out.push({a,b,k:o.k});cur=b}
+ if(cur<L)out.push({a:cur,b:L,k:'solid'});return out}
+function refreshVis(){
+ const cut=S.cut?fIdx(S.cut):99, vis=OBJ.map(o=>!S.hide.has(o.cat)&&o.f<=cut);
+ const a=[];for(let i=0;i<TO.length;i++)if(vis[TO[i]])a.push(i);ACT=Int32Array.from(a);
+}
+
+/* ---------------- renderer (z-buffer, flat shading, edge lines) ---------------- */
+function makeBuf(w,h){const img=new ImageData(w,h);return{w,h,img,b32:new Uint32Array(img.data.buffer),zb:new Float32Array(w*h),fb:new Int32Array(w*h)}}
+function basis(c){
+ const cp=Math.cos(c.pitch),f=[cp*Math.cos(c.yaw),cp*Math.sin(c.yaw),Math.sin(c.pitch)];
+ let r=[f[1],-f[0],0];const rl=Math.hypot(r[0],r[1])||1;r=[r[0]/rl,r[1]/rl,0];
+ const u=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]];
+ return{e:eyeOf(c),f,r,u};
+}
+function eyeOf(c){if(c.mode==='walk')return[c.x,c.y,fl(c.floor).lv+c.eyeH];
+ const cp=Math.cos(c.pitch);return[c.tx-cp*Math.cos(c.yaw)*c.dist,c.ty-cp*Math.sin(c.yaw)*c.dist,c.tz-Math.sin(c.pitch)*c.dist]}
+const SKY0=hex('#8fb6df'),SKY1=hex('#e8f0f6');
+function render(R,c){
+ const{w,h,b32,zb,fb}=R;
+ for(let y=0;y<h;y++){const t=Math.min(1,y/(h*.6));b32.fill(pack(SKY0[0]+(SKY1[0]-SKY0[0])*t,SKY0[1]+(SKY1[1]-SKY0[1])*t,SKY0[2]+(SKY1[2]-SKY0[2])*t),y*w,y*w+w)}
+ zb.fill(0);fb.fill(-1);
+ const B=basis(c),[e0,e1,e2]=B.e,[f0,f1,f2]=B.f,[r0,r1,r2]=B.r,[u0,u1,u2]=B.u;
+ const th=Math.tan(c.hfov/2/R2D),foc=(w/2)/th,hw=w/2,hh=h/2,near=.08,tv=Math.tan(Math.atan(th*h/w))*1.02,thh=th*1.02;
+ const X=new Float64Array(3),Y=new Float64Array(3),Z=new Float64Array(3),cp=[];
+ for(let q=0;q<ACT.length;q++){
+  const k=ACT[q],o=k*9,n=k*3;
+  if((e0-TV[o])*TN[n]+(e1-TV[o+1])*TN[n+1]+(e2-TV[o+2])*TN[n+2]<=0)continue;
+  let behind=0,l=0,rr=0,tp=0,bt=0;
+  for(let i=0;i<3;i++){const dx=TV[o+i*3]-e0,dy=TV[o+i*3+1]-e1,dz=TV[o+i*3+2]-e2;
+   X[i]=dx*r0+dy*r1+dz*r2;Y[i]=dx*u0+dy*u1+dz*u2;Z[i]=dx*f0+dy*f1+dz*f2;
+   if(Z[i]<near)behind++;if(X[i]<-Z[i]*thh)l++;if(X[i]>Z[i]*thh)rr++;if(Y[i]>Z[i]*tv)tp++;if(Y[i]<-Z[i]*tv)bt++}
+  if(behind===3||l===3||rr===3||tp===3||bt===3)continue;
+  const col=TC[k],fid=TF[k];
+  cp.length=0;
+  if(behind===0){for(let i=0;i<3;i++)cp.push(hw+X[i]/Z[i]*foc,hh-Y[i]/Z[i]*foc,1/Z[i])}
+  else{for(let i=0;i<3;i++){const j=(i+1)%3,ia=Z[i]>=near,ib=Z[j]>=near;
+    if(ia)cp.push(hw+X[i]/Z[i]*foc,hh-Y[i]/Z[i]*foc,1/Z[i]);
+    if(ia!==ib){const t=(near-Z[i])/(Z[j]-Z[i]),x=X[i]+(X[j]-X[i])*t,y=Y[i]+(Y[j]-Y[i])*t;cp.push(hw+x/near*foc,hh-y/near*foc,1/near)}}}
+  for(let i=3;i+5<cp.length;i+=3)tri(R,cp[0],cp[1],cp[2],cp[i],cp[i+1],cp[i+2],cp[i+3],cp[i+4],cp[i+5],col,fid);
+ }
+ // outlines where faces of different objects or creases meet
+ for(let y=0;y<h-1;y++){let i=y*w;for(let x=0;x<w-1;x++,i++){const a=fb[i];
+  if(edge(a,fb[i+1])||edge(a,fb[i+w])){const c=b32[i];b32[i]=pack((c&255)*.38+12,((c>>8)&255)*.38+14,((c>>16)&255)*.38+20)}}}
+}
+function edge(a,b){if(a===b)return false;if(a<0||b<0)return true;if(FO[a]!==FO[b])return true;
+ return FN[a*3]*FN[b*3]+FN[a*3+1]*FN[b*3+1]+FN[a*3+2]*FN[b*3+2]<.8}
+function tri(R,x0,y0,z0,x1,y1,z1,x2,y2,z2,col,fid){
+ const{w,h,b32,zb,fb}=R;
+ let area=(x1-x0)*(y2-y0)-(y1-y0)*(x2-x0);
+ if(area<0){let t=x1;x1=x2;x2=t;t=y1;y1=y2;y2=t;t=z1;z1=z2;z2=t;area=-area}
+ if(area<1e-9)return;
+ const minX=Math.max(0,Math.floor(Math.min(x0,x1,x2))),maxX=Math.min(w-1,Math.floor(Math.max(x0,x1,x2)));
+ const minY=Math.max(0,Math.floor(Math.min(y0,y1,y2))),maxY=Math.min(h-1,Math.floor(Math.max(y0,y1,y2)));
+ if(minX>maxX||minY>maxY)return;
+ const A0=-(y2-y1),B0=x2-x1,A1=-(y0-y2),B1=x0-x2,A2=-(y1-y0),B2=x1-x0,px=minX+.5,py=minY+.5,ia=1/area;
+ let w0r=(x2-x1)*(py-y1)-(y2-y1)*(px-x1),w1r=(x0-x2)*(py-y2)-(y0-y2)*(px-x2),w2r=(x1-x0)*(py-y0)-(y1-y0)*(px-x0);
+ for(let y=minY;y<=maxY;y++){let a=w0r,b=w1r,c=w2r,i=y*w+minX;
+  for(let x=minX;x<=maxX;x++,i++){if(a>=0&&b>=0&&c>=0){const z=(a*z0+b*z1+c*z2)*ia;if(z>zb[i]){zb[i]=z;b32[i]=col;fb[i]=fid}}a+=A0;b+=A1;c+=A2}
+  w0r+=B0;w1r+=B1;w2r+=B2}
+}
+
+/* ---------------- state ---------------- */
+const SHEETS=[
+ {id:'A100',zh:'總平面圖',en:'Site plan',f:null,v:'V1'},
+ {id:'A101',zh:'一樓平面圖',en:'First floor plan',f:'1F',v:'V2'},
+ {id:'A102',zh:'二樓平面圖',en:'Second floor plan',f:'2F',v:'V4'},
+ {id:'A103',zh:'屋頂平面圖',en:'Roof plan',f:'RF',v:'V3'},
+ {id:'A104',zh:'一樓家具配置圖',en:'First floor furniture layout',f:'1F',v:'V5',furn:true}];
+const orbit=(tx,ty,tz,dist,yaw,pitch,floor)=>({mode:'orbit',tx,ty,tz,dist,yaw,pitch,hfov:60,floor,eyeH:1.6,x:15,y:2});
+const walk=(floor,x,y,yaw,pitch)=>({mode:'walk',floor,x,y,yaw,pitch,eyeH:1.6,hfov:70,tx:15,ty:9,tz:4,dist:12});
+const PRESETS=[
+ {id:'V1',name:'3D-01',zh:'外觀',en:'Exterior',cam:orbit(15,9,3.5,52,2.36,-.3,'1F'),cut:null},
+ {id:'V2',name:'3D-02',zh:'一樓餐廳',en:'Cafeteria',cam:walk('1F',14.6,1.3,2.45,-.07),cut:null},
+ {id:'V3',name:'3D-03',zh:'屋頂花園',en:'Roof garden',cam:walk('RF',19,2.4,2.55,-.12),cut:null},
+ {id:'V4',name:'3D-04',zh:'二樓辦公室',en:'Second floor office',cam:walk('2F',22.6,1.2,2.7,-.06),cut:null},
+ {id:'V5',name:'3D-05',zh:'一樓剖切',en:'First floor cut',cam:orbit(15,9,0,40,2.2,-.85,'1F'),cut:'1F'}];
+const S={tab:'model',list:'sheets',q:'',sheet:'A101',view:'V2',sync:true,layout:'two',sMode:'view',cut:null,hide:new Set(),opt:'A',
+ cam:structuredClone(PRESETS[1].cam),revit:'idle',created:null,rvOpen:false,max:null,meas:null};
+let userViews=[];const marks={};const thumbs={};
+const undoSt=[],redoSt=[];
+const allViews=()=>PRESETS.concat(userViews);
+const viewById=id=>allViews().find(v=>v.id===id);
+const sheetById=id=>SHEETS.find(s=>s.id===id);
+
+/* ---------------- 3D canvas loop ---------------- */
+const cv=$('#cv'),cx=cv.getContext('2d');
+let MAIN=null,dirty=true,hiPending=false,lastAct=0;
+const keys=new Set();let anim=null,joyV=[0,0];
+function poke(){dirty=true;lastAct=performance.now()}
+function camMoved(){poke();if(S.revit==='done'){S.revit='idle';rvRender()}}
+function draw(scale){
+ const cw=cv.clientWidth,ch=cv.clientHeight;if(!cw||!ch)return;
+ let w=Math.max(2,Math.round(cw*scale)),h=Math.max(2,Math.round(ch*scale));
+ if(!MAIN||MAIN.w!==w||MAIN.h!==h){MAIN=makeBuf(w,h);cv.width=w;cv.height=h}
+ render(MAIN,S.cam);cx.putImageData(MAIN.img,0,0);
+}
+let tPrev=performance.now();
+function frame(t){
+ requestAnimationFrame(frame);
+ const dt=Math.min(.05,(t-tPrev)/1000);tPrev=t;
+ stepWalk(dt);
+ const hi=Math.min(devicePixelRatio||1,1.5)*Math.min(1,Math.sqrt(1.3e6/Math.max(1,cv.clientWidth*cv.clientHeight*Math.min(devicePixelRatio||1,1.5)**2)));
+ if(dirty){dirty=false;draw(hi*.5);hiPending=true;overlays()}
+ else if(hiPending&&t-lastAct>160){hiPending=false;draw(hi)}
+}
+function stepWalk(dt){
+ const c=S.cam;
+ if(anim){const k=Math.min(1,(performance.now()-anim.t0)/anim.d),e=k<.5?2*k*k:1-((-2*k+2)**2)/2;
+  c.x=anim.a[0]+(anim.b[0]-anim.a[0])*e;c.y=anim.a[1]+(anim.b[1]-anim.a[1])*e;if(k>=1)anim=null;camMoved();return}
+ if(c.mode!=='walk')return;
+ let fw=0,st=0,turn=0;
+ if(keys.has('w')||keys.has('arrowup'))fw++;if(keys.has('s')||keys.has('arrowdown'))fw--;
+ if(keys.has('a'))st--;if(keys.has('d'))st++;if(keys.has('arrowleft'))turn++;if(keys.has('arrowright'))turn--;
+ fw+=joyV[1];st+=joyV[0];
+ if(!fw&&!st&&!turn)return;
+ const sp=(keys.has('shift')?6:2.6)*dt;
+ c.yaw+=turn*1.6*dt;
+ const fx=Math.cos(c.yaw),fy=Math.sin(c.yaw);
+ c.x=clamp(c.x+(fx*fw+fy*st)*sp,.4,BW-.4);c.y=clamp(c.y+(fy*fw-fx*st)*sp,.4,BD-.4);
+ camMoved();
+}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+/* pointer on canvas */
+const ptrs=new Map();let drag=null,pinch=0;
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+ drag={x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,pan:e.button===2||e.shiftKey,moved:0};
+ if(ptrs.size===2){const p=[...ptrs.values()];pinch=Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1])}
+ $('#menu').hidden=true});
+cv.addEventListener('pointermove',e=>{if(!drag||!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+ const c=S.cam;
+ if(ptrs.size===2){const p=[...ptrs.values()],d=Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1]);
+  if(pinch){zoomBy(pinch/d);}pinch=d;drag.moved=99;return}
+ const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;drag.moved+=Math.abs(dx)+Math.abs(dy);
+ if(c.mode==='walk'){c.yaw-=dx*.0045;c.pitch=clamp(c.pitch-dy*.0045,-1.2,1.2)}
+ else if(drag.pan){const B=basis(c),k=c.dist*.0016;c.tx+=(-B.r[0]*dx+B.u[0]*dy)*k;c.ty+=(-B.r[1]*dx+B.u[1]*dy)*k;c.tz+=(B.u[2]*dy)*k}
+ else{c.yaw-=dx*.006;c.pitch=clamp(c.pitch-dy*.005,-1.55,.25)}
+ camMoved()});
+const endPtr=e=>{if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=0;
+ if(drag&&ptrs.size===0){if(drag.moved<6&&S.cam.mode==='walk')clickWalk(e);drag=null}};
+cv.addEventListener('pointerup',endPtr);cv.addEventListener('pointercancel',endPtr);
+cv.addEventListener('wheel',e=>{e.preventDefault();const c=S.cam;
+ if(c.mode==='walk'){const s=-Math.sign(e.deltaY)*.6;c.x=clamp(c.x+Math.cos(c.yaw)*s,.4,BW-.4);c.y=clamp(c.y+Math.sin(c.yaw)*s,.4,BD-.4);camMoved()}
+ else zoomBy(Math.exp(e.deltaY*.0012))},{passive:false});
+function zoomBy(f){const c=S.cam;if(c.mode==='walk')return;c.dist=clamp(c.dist*f,3,160);camMoved()}
+function clickWalk(e){
+ const c=S.cam,rc=cv.getBoundingClientRect(),B=basis(c),w=rc.width,h=rc.height,th=Math.tan(c.hfov/2/R2D),foc=(w/2)/th;
+ const sx=(e.clientX-rc.left-w/2)/foc,sy=-(e.clientY-rc.top-h/2)/foc;
+ const d=[B.f[0]+B.r[0]*sx+B.u[0]*sy,B.f[1]+B.r[1]*sx+B.u[1]*sy,B.f[2]+B.r[2]*sx+B.u[2]*sy];
+ if(d[2]>=-1e-3)return;const t=-(c.eyeH)/d[2];
+ const x=clamp(B.e[0]+d[0]*t,.4,BW-.4),y=clamp(B.e[1]+d[1]*t,.4,BD-.4);
+ const dist=Math.hypot(x-c.x,y-c.y);
+ if(dist<.2)return;
+ anim={a:[c.x,c.y],b:[x,y],t0:performance.now(),d:matchMedia('(prefers-reduced-motion: reduce)').matches?1:Math.min(1400,350+dist*140)};
+}
+addEventListener('keydown',e=>{
+ if(e.target.closest('input,select,textarea'))return;
+ const k=e.key.toLowerCase();
+ if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+ if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault();redo();return}
+ if(S.tab!=='model')return;
+ if(k==='w'&&S.cam.mode!=='walk'&&document.activeElement===cv){setWalk(true);return}
+ if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(k)){if(S.cam.mode==='walk'){keys.add(k);if(k.startsWith('arrow'))e.preventDefault()}}
+});
+addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+addEventListener('blur',()=>keys.clear());
+
+/* joystick */
+{const j=$('#joy'),kn=j.querySelector('i');let id=null;
+ const mv=e=>{const r=j.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),m=r.width/2,l=Math.min(1,Math.hypot(dx,dy)/m),a=Math.atan2(dy,dx);
+  joyV=[Math.cos(a)*l,-Math.sin(a)*l];kn.style.transform=`translate(${Math.cos(a)*l*m*.6}px,${Math.sin(a)*l*m*.6}px)`};
+ j.addEventListener('pointerdown',e=>{id=e.pointerId;j.setPointerCapture(id);mv(e)});
+ j.addEventListener('pointermove',e=>{if(e.pointerId===id)mv(e)});
+ const up=()=>{id=null;joyV=[0,0];kn.style.transform=''};j.addEventListener('pointerup',up);j.addEventListener('pointercancel',up)}
+let coarse=matchMedia('(pointer: coarse)').matches;
+addEventListener('touchstart',()=>{if(!coarse){coarse=true;uiWalk()}},{once:true,passive:true});
+
+/* ---------------- camera modes ---------------- */
+const WALK_START={'1F':[14.6,1.3,2.45],'2F':[22.6,1.2,2.7],'RF':[19,2.4,2.55]};
+function setWalk(on){
+ const c=S.cam;if((c.mode==='walk')===on)return;
+ if(on){const e=eyeOf(c),inside=e[0]>0&&e[0]<BW&&e[1]>0&&e[1]<BD;
+  if(inside){c.x=e[0];c.y=e[1]}else{const p=WALK_START[c.floor];c.x=p[0];c.y=p[1];c.yaw=p[2]}
+  c.pitch=-.06;c.hfov=70;c.eyeH=+$('#eyeH').value;c.mode='walk'}
+ else{const B=basis(c);c.dist=14;c.pitch=Math.min(c.pitch,-.25);const b2=basis(c);c.tx=B.e[0]+b2.f[0]*14;c.ty=B.e[1]+b2.f[1]*14;c.tz=B.e[2]+b2.f[2]*14;c.hfov=60;c.mode='orbit'}
+ S.view=null;uiWalk();camMoved();syncHeader();renderList();
+}
+let hintT=0,hintDone=false;
+function uiWalk(){const w=S.cam.mode==='walk';$('#hint').hidden=!w||S.rvOpen||hintDone;if(w&&!hintDone){clearTimeout(hintT);hintT=setTimeout(()=>{hintDone=true;$('#hint').hidden=true},8000)}$('#eyeBox').hidden=!w;$('#joy').hidden=!(w&&coarse);
+ $('#eyeH').value=String(S.cam.eyeH);railState()}
+function setFloor(id,fromUser){
+ S.cam.floor=id;$('#floorSel').value=id;
+ if(S.cam.mode==='walk'){const p=WALK_START[id];if(fromUser){S.cam.x=clamp(S.cam.x,.4,BW-.4);S.cam.y=clamp(S.cam.y,.4,BD-.4);if(id==='RF'&&S.cam.x>23.8&&S.cam.y>9.8){S.cam.x=p[0];S.cam.y=p[1]}}}
+ if(S.cut){S.cut=id;refreshVis()}
+ drawMini();camMoved();
+}
+function loadView(id,from){
+ const v=viewById(id);if(!v)return;
+ anim=null;S.view=id;S.cam=structuredClone(v.cam);S.cut=v.cut||null;refreshVis();
+ $('#floorSel').value=S.cam.floor;$('#fov').value=S.cam.hfov;
+ if(S.sync&&from!=='sheet'){const sh=SHEETS.find(s=>s.v===id)||SHEETS.find(s=>s.f===S.cam.floor&&!s.furn);if(sh&&sh.id!==S.sheet){S.sheet=sh.id;S.meas=null;drawSheet(true)}}
+ S.revit='idle';rvRender();uiWalk();drawMini();syncHeader();renderList();camMoved();
+}
+function setNav(kind){
+ const c=S.cam;S.view=null;anim=null;
+ Object.assign(c,{mode:'orbit',tx:15,ty:9,tz:3.5,dist:52,hfov:60});
+ if(kind==='home'){loadView('V1');return}
+ if(kind==='front'){c.yaw=Math.PI/2;c.pitch=-.12}
+ if(kind==='right'){c.yaw=Math.PI;c.pitch=-.12}
+ if(kind==='top'){c.yaw=Math.PI/2;c.pitch=-1.5;c.dist=46}
+ uiWalk();syncHeader();renderList();camMoved();
+}
+
+/* ---------------- plan drawing (shared by sheets and mini-map) ---------------- */
+function planSVG(fid,T,o){
+ const X=x=>+(T.ox+x*T.s).toFixed(2),Y=y=>+(T.oy+(BD-y)*T.s).toFixed(2),s=T.s,sw=o.sw;
+ const P=plan(fid,S.opt);let g=`<rect x="${X(0)}" y="${Y(BD)}" width="${BW*s}" height="${BD*s}" fill="#f6f5f0"/>`;
+ if(o.grid){const L='ABCDEF';
+  for(let i=0;i<=5;i++){const x=X(i*6);g+=`<line x1="${x}" y1="${Y(BD)-12}" x2="${x}" y2="${Y(0)+6}" stroke="#7d8aa8" stroke-width=".18" stroke-dasharray="4 1 1 1"/><circle cx="${x}" cy="${Y(BD)-16}" r="3.6" fill="#fff" stroke="#24304d" stroke-width=".3"/><text x="${x}" y="${Y(BD)-14.6}" font-size="4" text-anchor="middle" fill="#24304d">${L[i]}</text>`}
+  for(let j=0;j<=3;j++){const y=Y(j*6);g+=`<line x1="${X(0)-12}" y1="${y}" x2="${X(BW)+6}" y2="${y}" stroke="#7d8aa8" stroke-width=".18" stroke-dasharray="4 1 1 1"/><circle cx="${X(0)-16}" cy="${y}" r="3.6" fill="#fff" stroke="#24304d" stroke-width=".3"/><text x="${X(0)-16}" y="${y+1.4}" font-size="4" text-anchor="middle" fill="#24304d">${j+1}</text>`}
+  g+=`<line x1="${X(0)}" y1="${Y(0)+12}" x2="${X(BW)}" y2="${Y(0)+12}" stroke="#24304d" stroke-width=".2"/>`+[0,BW].map(x=>`<line x1="${X(x)}" y1="${Y(0)+10}" x2="${X(x)}" y2="${Y(0)+14}" stroke="#24304d" stroke-width=".2"/>`).join('')+`<text x="${X(BW/2)}" y="${Y(0)+10.8}" font-size="3.2" text-anchor="middle" fill="#24304d">30 000</text>`}
+ for(const it of P.items){const k=it.k;if(!o.furn&&!['stair','counter','green','deck','planter','hut'].includes(k))continue;
+  const st=`fill="none" stroke="#6a7389" stroke-width="${sw*.6}"`;
+  if(k==='rtable')g+=`<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${it.r*s}" ${st}/>`;
+  else if(k==='chair'||k==='ochair')g+=`<rect x="${X(it.x)-.23*s}" y="${Y(it.y)-.23*s}" width="${.46*s}" height="${.46*s}" rx="${.06*s}" ${st} transform="rotate(${(-it.a*R2D).toFixed(1)} ${X(it.x)} ${Y(it.y)})"/>`;
+  else if(k==='bench')g+=`<rect x="${X(it.x)-.85*s}" y="${Y(it.y)-.22*s}" width="${1.7*s}" height="${.45*s}" ${st} transform="rotate(${(-it.a*R2D).toFixed(1)} ${X(it.x)} ${Y(it.y)})"/>`;
+  else if(k==='tree')g+=`<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${it.r*s}" fill="#9cc27a" fill-opacity=".5" stroke="#5d8a3c" stroke-width="${sw*.6}"/>`;
+  else if(k==='green')g+=`<rect x="${X(it.x0)}" y="${Y(it.y1)}" width="${(it.x1-it.x0)*s}" height="${(it.y1-it.y0)*s}" fill="#cfe3b6" stroke="#7da35a" stroke-width="${sw*.5}"/>`;
+  else if(k==='hut')g+=`<rect x="${X(it.x0)}" y="${Y(it.y1)}" width="${(it.x1-it.x0)*s}" height="${(it.y1-it.y0)*s}" fill="#e3e0d8"/>`;
+  else if(k==='lamp')continue;
+  else if(k==='stair'){g+=`<rect x="${X(it.x0)}" y="${Y(it.y1)}" width="${(it.x1-it.x0)*s}" height="${(it.y1-it.y0)*s}" ${st}/>`;
+   for(let i=1;i<18;i++){const y=Y(it.y0+i*(it.y1-it.y0)/18);g+=`<line x1="${X(it.x0)}" y1="${y}" x2="${X(it.x1)}" y2="${y}" stroke="#6a7389" stroke-width="${sw*.4}"/>`}
+   const mx=X((it.x0+it.x1)/2);g+=`<path d="M${mx} ${Y(it.y0+.4)}V${Y(it.y1-.6)}m-${.4*s} ${.6*s}l${.4*s} -${.6*s} ${.4*s} ${.6*s}" fill="none" stroke="#24304d" stroke-width="${sw*.6}"/>`}
+  else{const f=k==='sofa'?'#e9b7a8':k==='planter'?'#cfe3b6':k==='deck'?'#e7d6bd':'none';g+=`<rect x="${X(it.x0)}" y="${Y(it.y1)}" width="${(it.x1-it.x0)*s}" height="${(it.y1-it.y0)*s}" fill="${f}" stroke="#6a7389" stroke-width="${sw*.6}"/>`}
+ }
+ for(const w of P.walls){const along=w.y0===w.y1,L=along?w.x1-w.x0:w.y1-w.y0,t=w.t/2;
+  for(const p of wallParts(w,L)){
+   const r=along?[X(w.x0+p.a),Y(w.y0+t),(p.b-p.a)*s,w.t*s]:[X(w.x0-t),Y(w.y0+p.b),w.t*s,(p.b-p.a)*s];
+   if(p.k==='solid')g+=`<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" fill="#1b2233"/>`;
+   else if(p.k==='win')g+=`<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" fill="#fff" stroke="#1b2233" stroke-width="${sw*.5}"/>`+(along?`<line x1="${r[0]}" y1="${Y(w.y0)}" x2="${r[0]+r[2]}" y2="${Y(w.y0)}" stroke="#1b2233" stroke-width="${sw*.4}"/>`:`<line x1="${X(w.x0)}" y1="${r[1]}" x2="${X(w.x0)}" y2="${r[1]+r[3]}" stroke="#1b2233" stroke-width="${sw*.4}"/>`);
+   else if(o.doors){const wd=(p.b-p.a)*s;
+    if(along){const hx=X(w.x0+p.a),hy=Y(w.y0);g+=`<path d="M${hx} ${hy}V${hy-wd}A${wd} ${wd} 0 0 1 ${hx+wd} ${hy}" fill="none" stroke="#6a7389" stroke-width="${sw*.5}"/>`}
+    else{const hx=X(w.x0),hy=Y(w.y0+p.a);g+=`<path d="M${hx} ${hy}H${hx+wd}A${wd} ${wd} 0 0 0 ${hx} ${hy-wd}" fill="none" stroke="#6a7389" stroke-width="${sw*.5}"/>`}}
+  }}
+ if(o.labels)for(const l of P.labels)g+=`<text x="${X(l.x)}" y="${Y(l.y)}" font-size="3.4" text-anchor="middle" fill="#24304d">${esc(l.zh)}</text><text x="${X(l.x)}" y="${Y(l.y)+3.6}" font-size="2.6" text-anchor="middle" fill="#5d6680">${esc(l.en)}</text>`;
+ return g;
+}
+function sitePlanSVG(T){
+ const X=x=>T.ox+x*T.s,Y=y=>T.oy+(BD-y)*T.s,s=T.s;
+ let g=`<rect x="${X(-20)}" y="${Y(30)}" width="${70*s}" height="${44*s}" fill="#eef3e6"/>`;
+ g+=`<rect x="${X(-20)}" y="${Y(-5)}" width="${70*s}" height="${9*s}" fill="#c9cbd0"/><rect x="${X(-20)}" y="${Y(-.3)}" width="${70*s}" height="${4.7*s}" fill="#ebe8e1"/>`;
+ g+=`<text x="${X(15)}" y="${Y(-10)}" font-size="3.4" text-anchor="middle" fill="#3f475c">海旁道 Harbour Road</text>`;
+ g+=`<rect x="${X(0)}" y="${Y(BD)}" width="${BW*s}" height="${BD*s}" fill="#dfe6ff" stroke="#1b2233" stroke-width=".7"/>`;
+ g+=`<text x="${X(15)}" y="${Y(9)}" font-size="5" text-anchor="middle" fill="#1b2233">示範大樓</text><text x="${X(15)}" y="${Y(9)+5}" font-size="3.4" text-anchor="middle" fill="#3f475c">Sample Tower · 3 層 3 levels</text>`;
+ for(const t of SITE_TREES)if(t.x>-19&&t.x<49)g+=`<circle cx="${X(t.x)}" cy="${Y(t.y)}" r="${1.4*s}" fill="#9cc27a" fill-opacity=".6" stroke="#5d8a3c" stroke-width=".3"/>`;
+ g+=`<path d="M${X(22.5)} ${Y(-3.6)}V${Y(-.8)}m-2 -3l2 3 2-3" fill="none" stroke="#1240e0" stroke-width=".6"/><text x="${X(22.5)+3}" y="${Y(-2.4)}" font-size="3" fill="#1240e0">入口 Entrance</text>`;
+ const nx=X(44),ny=Y(26);g+=`<path d="M${nx} ${ny+8}l4 -14 4 14-4-3z" fill="#1b2233"/><text x="${nx+4}" y="${ny+13}" font-size="4" text-anchor="middle">N</text>`;
+ return g;
+}
+const SHEET_T={site:{ox:120,oy:88,s:4},floor:{ox:62,oy:62,s:8.2}};
+function sheetStatic(sh){
+ const T=sh.f?SHEET_T.floor:SHEET_T.site;
+ let g=`<rect x="0" y="0" width="420" height="297" fill="#fff"/><rect x="8" y="8" width="404" height="281" fill="none" stroke="#1b2233" stroke-width=".6"/>`;
+ g+=sh.f?planSVG(sh.f,T,{sw:.5,grid:true,labels:true,doors:true,furn:!!sh.furn||sh.f==='RF'}):sitePlanSVG(T);
+ g+=`<text x="${sh.f?62:40}" y="${sh.f?250:262}" font-size="5" fill="#1b2233" font-weight="600">${esc(sh.zh)} ${esc(sh.en)}</text><text x="${sh.f?62:40}" y="${sh.f?256:268}" font-size="3.2" fill="#5d6680">比例 Scale 1:${sh.f?100:200} @ A3</text>`;
+ const tb=338;
+ g+=`<rect x="${tb}" y="8" width="74" height="281" fill="#fbfbf9" stroke="#1b2233" stroke-width=".6"/>`;
+ g+=`<rect x="${tb}" y="8" width="74" height="16" fill="#1240e0"/><text x="${tb+5}" y="19" font-size="6" fill="#fff" font-weight="600">PlanSync</text>`;
+ const rows=[['專案 Project','示範大樓 Sample Tower'],['客戶 Client','示範發展有限公司'],['階段 Stage','基本設計 Basic design'],['日期 Date',today()],['繪圖 Drawn','PS'],['審核 Checked','—']];
+ rows.forEach((r,i)=>{const y=34+i*13;g+=`<line x1="${tb}" y1="${y+6}" x2="${tb+74}" y2="${y+6}" stroke="#c9cede" stroke-width=".3"/><text x="${tb+4}" y="${y-1}" font-size="2.6" fill="#5d6680">${r[0]}</text><text x="${tb+4}" y="${y+3.6}" font-size="3.3" fill="#1b2233">${esc(r[1])}</text>`});
+ g+=`<g transform="rotate(-38 ${tb+37} 175)"><rect x="${tb+6}" y="166" width="62" height="16" fill="none" stroke="#c0392b" stroke-width=".7"/><text x="${tb+37}" y="176.5" font-size="4.6" text-anchor="middle" fill="#c0392b" font-weight="600">NOT FOR CONSTRUCTION</text></g>`;
+ g+=`<line x1="${tb}" y1="232" x2="${tb+74}" y2="232" stroke="#1b2233" stroke-width=".5"/><text x="${tb+4}" y="240" font-size="3.6" fill="#1b2233">${esc(sh.zh)}</text><text x="${tb+4}" y="245" font-size="3" fill="#5d6680">${esc(sh.en)}</text>`;
+ g+=`<line x1="${tb}" y1="252" x2="${tb+74}" y2="252" stroke="#1b2233" stroke-width=".5"/><text x="${tb+4}" y="258" font-size="2.6" fill="#5d6680">圖號 Sheet no.</text><text x="${tb+4}" y="281" font-size="19" fill="#1b2233" font-weight="600" font-family="Space Grotesk,Inter,sans-serif">${esc(sh.id)}</text>`;
+ return g;
+}
+function today(){const d=new Date();return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+function camMarker(T,f,o){
+ const c=S.cam;if(f!==c.floor&&f!==null)return'';
+ const e=eyeOf(c);if(f===null){if(c.mode==='walk')return''}else if(e[0]<-.5||e[0]>BW+.5||e[1]<-.5||e[1]>BD+.5)return'';
+ const x=T.ox+e[0]*T.s,y=T.oy+(BD-e[1])*T.s,R=o.len*T.s,a=c.yaw,h=c.hfov/2/R2D;
+ const p1=[x+Math.cos(a+h)*R,y-Math.sin(a+h)*R],p2=[x+Math.cos(a-h)*R,y-Math.sin(a-h)*R];
+ let g=`<path d="M${x} ${y}L${p1[0]} ${p1[1]}A${R} ${R} 0 0 1 ${p2[0]} ${p2[1]}Z" fill="#1240e0" fill-opacity=".18" stroke="#1240e0" stroke-width="${o.sw*.5}"/><circle cx="${x}" cy="${y}" r="${o.r}" fill="#f29a1f" stroke="#fff" stroke-width="${o.sw*.6}"/>`;
+ if(o.label&&c.mode==='walk')g+=`<text x="${x}" y="${y+o.r*3.2}" font-size="${o.fs}" text-anchor="middle" fill="#1b2233" stroke="#fff" stroke-width="${o.fs*.25}" paint-order="stroke">視高 ${Math.round(c.eyeH*100)} cm</text>`;
+ return g;
+}
+
+/* ---------------- sheet viewers ---------------- */
+function makeViewer(svg,body,onTap){
+ const V={vb:[0,0,420,297]};
+ const apply=()=>{svg.setAttribute('viewBox',V.vb.join(' '));if(V.onZoom)V.onZoom()};
+ V.fit=()=>{V.vb=[0,0,420,297];apply()};
+ V.ptAt=(cx,cy)=>{const m=svg.getScreenCTM();if(!m)return null;const p=new DOMPoint(cx,cy).matrixTransform(m.inverse());return[p.x,p.y]};
+ V.scale=()=>{const m=svg.getScreenCTM();return m?m.a:1};
+ V.zoom=(f,cx,cy)=>{const r=body.getBoundingClientRect();const p=V.ptAt(cx??r.left+r.width/2,cy??r.top+r.height/2);if(!p)return;
+  const nw=clamp(V.vb[2]/f,20,1400),k=nw/V.vb[2];V.vb=[p[0]-(p[0]-V.vb[0])*k,p[1]-(p[1]-V.vb[1])*k,nw,V.vb[3]*k];apply()};
+ V.setPct=pct=>{const cur=V.scale()/3.7795*100;V.zoom(pct/cur)};
+ const P=new Map();let pin=0,st=null,stroke=null;
+ body.addEventListener('pointerdown',e=>{body.setPointerCapture(e.pointerId);P.set(e.pointerId,[e.clientX,e.clientY]);
+  st={x:e.clientX,y:e.clientY,m:0};
+  if(P.size===2){const q=[...P.values()];pin=Math.hypot(q[0][0]-q[1][0],q[0][1]-q[1][1]);stroke=null;return}
+  if(V.mode==='mark'){const p=V.ptAt(e.clientX,e.clientY);stroke=[p];V.onStroke?.(stroke,false)}});
+ body.addEventListener('pointermove',e=>{if(!P.has(e.pointerId))return;P.set(e.pointerId,[e.clientX,e.clientY]);
+  if(P.size===2){const q=[...P.values()],d=Math.hypot(q[0][0]-q[1][0],q[0][1]-q[1][1]);if(pin)V.zoom(d/pin,(q[0][0]+q[1][0])/2,(q[0][1]+q[1][1])/2);pin=d;return}
+  const dx=e.clientX-st.x,dy=e.clientY-st.y;st.m+=Math.abs(dx)+Math.abs(dy);
+  if(stroke){stroke.push(V.ptAt(e.clientX,e.clientY));V.onStroke?.(stroke,false)}
+  else if(V.mode!=='mark'){const s=V.scale();V.vb[0]-=dx/s;V.vb[1]-=dy/s;apply()}
+  st.x=e.clientX;st.y=e.clientY});
+ const up=e=>{if(!P.has(e.pointerId))return;P.delete(e.pointerId);if(P.size<2)pin=0;
+  if(stroke&&P.size===0){if(stroke.length>1)V.onStroke?.(stroke,true);else V.onStroke?.(null,true);stroke=null}
+  else if(st&&st.m<5&&P.size===0)onTap?.(V.ptAt(e.clientX,e.clientY))};
+ body.addEventListener('pointerup',up);body.addEventListener('pointercancel',up);
+ body.addEventListener('wheel',e=>{e.preventDefault();V.zoom(Math.exp(-e.deltaY*.0015),e.clientX,e.clientY)},{passive:false});
+ V.mode='view';return V;
+}
+const SV=makeViewer($('#sheet'),$('#sBody'),p=>{if(!p)return;const sh=sheetById(S.sheet);
+ if(S.sMode==='meas'){const T=sh.f?SHEET_T.floor:SHEET_T.site;if(!S.meas||S.meas.b){S.meas={sheet:sh.id,a:p,b:null,s:T.s}}else S.meas.b=p;drawSheetOv()}
+ else if(S.sMode==='view'&&sh.f&&S.cam.floor===sh.f&&S.cam.mode==='walk'){const T=SHEET_T.floor,x=(p[0]-T.ox)/T.s,y=BD-(p[1]-T.oy)/T.s;if(x>0&&x<BW&&y>0&&y<BD)walkTo(x,y)}});
+const SV2=makeViewer($('#sheet2'),$('#s2Body'));
+SV.onZoom=()=>{$('#zPct').textContent=Math.round(SV.scale()/3.7795*100)+'%'};
+let live=null;
+SV.onStroke=(pts,done)=>{
+ if(!done){live=pts;drawSheetOv();return}
+ live=null;if(!pts){drawSheetOv();return}
+ const d='M'+pts.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L'),sid=S.sheet,m={d,id:Date.now()};
+ act({label:'畫記',do(){(marks[sid]??=[]).push(m);drawSheetOv()},undo(){marks[sid]=marks[sid].filter(x=>x!==m);drawSheetOv()}});
+};
+function drawSheet(refit){
+ const sh=sheetById(S.sheet);
+ $('#sheet').innerHTML=sheetStatic(sh)+'<g id="sOv"></g>';
+ $('#sNo').textContent=sh.id;$('#sTitle').textContent=`${sh.zh} ${sh.en}`;
+ if(refit)SV.fit();drawSheetOv();SV.onZoom();
+ const i=SHEETS.indexOf(sh),sh2=SHEETS[(i+1)%SHEETS.length];
+ $('#sheet2').innerHTML=sheetStatic(sh2)+'<g id="s2Ov"></g>';$('#s2No').textContent=sh2.id;$('#s2Title').textContent=`${sh2.zh} ${sh2.en}`;
+ drawMini();renderList();syncHeader();
+}
+function drawSheetOv(){
+ const sh=sheetById(S.sheet),T=sh.f?SHEET_T.floor:SHEET_T.site,ov=$('#sOv');if(!ov)return;
+ let g=S.sync?camMarker(T,sh.f,{len:sh.f?3:6,r:sh.f?1.8:1.6,sw:.6,label:true,fs:3.2}):'';
+ for(const m of marks[sh.id]||[])g+=`<path d="${m.d}" fill="none" stroke="#e0262b" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>`;
+ if(live)g+=`<path d="M${live.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}" fill="none" stroke="#e0262b" stroke-width="1" stroke-linecap="round"/>`;
+ const M=S.meas;if(M&&M.sheet===sh.id){g+=`<circle cx="${M.a[0]}" cy="${M.a[1]}" r="1.2" fill="#1240e0"/>`;
+  if(M.b){const d=Math.hypot(M.b[0]-M.a[0],M.b[1]-M.a[1])/M.s;g+=`<line x1="${M.a[0]}" y1="${M.a[1]}" x2="${M.b[0]}" y2="${M.b[1]}" stroke="#1240e0" stroke-width=".7"/><circle cx="${M.b[0]}" cy="${M.b[1]}" r="1.2" fill="#1240e0"/><text x="${(M.a[0]+M.b[0])/2}" y="${(M.a[1]+M.b[1])/2-2.5}" font-size="4.4" text-anchor="middle" fill="#1240e0" font-weight="600" stroke="#fff" stroke-width="1.2" paint-order="stroke">${d.toFixed(2)} m</text>`}}
+ ov.innerHTML=g;
+ const sh2=SHEETS[(SHEETS.indexOf(sh)+1)%SHEETS.length],o2=$('#s2Ov');if(o2)o2.innerHTML=S.sync?camMarker(sh2.f?SHEET_T.floor:SHEET_T.site,sh2.f,{len:sh2.f?3:6,r:1.8,sw:.6,label:false,fs:3}):'';
+ $('#sHint').textContent=S.sMode==='mark'?'拖曳畫線 Drag to draw':S.sMode==='meas'?(M&&M.sheet===sh.id&&!M.b?'點第二點 Click the second point':'點兩點量度 Click two points'):(sh.f&&S.cam.mode==='walk'&&S.cam.floor===sh.f?'點圖面走到該處 Click the plan to walk there':'');
+}
+function drawMini(){
+ const f=S.cam.floor;$('#mini').innerHTML=planSVG(f,{ox:0,oy:0,s:1},{sw:.12,furn:true,doors:false})+'<g id="mOv"></g>';drawMiniOv();
+}
+function drawMiniOv(){const o=$('#mOv');if(o)o.innerHTML=camMarker({ox:0,oy:0,s:1},S.cam.floor,{len:3.2,r:.45,sw:.12,label:true,fs:1.3});
+ $('#eyeTag').textContent=S.cam.mode==='walk'?`視高 ${Math.round(S.cam.eyeH*100)} cm`:'環繞 Orbit'}
+$('#mini').addEventListener('click',e=>{const m=$('#mini').getScreenCTM();if(!m)return;const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
+ const x=p.x,y=BD-p.y;if(x>0&&x<BW&&y>0&&y<BD)walkTo(x,y)});
+function walkTo(x,y){const c=S.cam;if(c.mode!=='walk'){setWalk(true)}
+ anim={a:[c.x,c.y],b:[clamp(x,.4,BW-.4),clamp(y,.4,BD-.4)],t0:performance.now(),d:matchMedia('(prefers-reduced-motion: reduce)').matches?1:700}}
+
+/* ---------------- lists ---------------- */
+function renderList(){
+ const q=S.q.trim().toLowerCase(),L=$('#list');
+ $('#nS').textContent=SHEETS.length;$('#n3').textContent=allViews().length;
+ $('#tSheets').classList.toggle('on',S.list==='sheets');$('#t3d').classList.toggle('on',S.list==='views');
+ if(S.list==='sheets'){
+  const rows=SHEETS.filter(s=>!q||(s.id+s.zh+s.en).toLowerCase().includes(q));
+  L.className='list';L.innerHTML=rows.map(s=>`<li><button data-s="${s.id}" class="${s.id===S.sheet?'on':''}" aria-current="${s.id===S.sheet}"><span class="no">${s.id}</span><span class="nm">${esc(s.zh)}<span>${esc(s.en)}</span></span>${s.v?'<span class="tag3">3D</span>':''}</button></li>`).join('')||'<li><small>沒有符合的圖紙 No matching sheets</small></li>';
+ }else{
+  const rows=allViews().filter(v=>!q||(v.name+v.zh+v.en).toLowerCase().includes(q));
+  L.className='list vcards';L.innerHTML=rows.map(v=>`<li><button data-v="${v.id}" class="${v.id===S.view?'on':''}">${thumbs[v.id]||v.thumb?`<img alt="" src="${thumbs[v.id]||v.thumb}">`:'<span class="ph0"></span>'}<span class="cap"><b>${esc(v.name)}</b><span>${v.user?'<span class="new">新 New</span>':esc(v.zh)}</span></span></button></li>`).join('')||'<li><small>沒有符合的視角 No matching views</small></li>';
+ }
+}
+$('#list').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.s)selectSheet(b.dataset.s);else if(b.dataset.v)loadView(b.dataset.v)});
+function selectSheet(id){S.sheet=id;S.meas=null;drawSheet(true);const sh=sheetById(id);
+ if(S.sync&&sh.v)loadView(sh.v,'sheet');else if(sh.f&&S.cam.floor!==sh.f&&S.cam.mode==='orbit'){setFloor(sh.f)}}
+$('#tSheets').onclick=()=>{S.list='sheets';renderList()};$('#t3d').onclick=()=>{S.list='views';renderList()};
+$('#q').addEventListener('input',e=>{S.q=e.target.value;renderList()});
+$('#sPrev').onclick=()=>{const i=SHEETS.findIndex(s=>s.id===S.sheet);selectSheet(SHEETS[(i+SHEETS.length-1)%SHEETS.length].id)};
+$('#sNext').onclick=()=>{const i=SHEETS.findIndex(s=>s.id===S.sheet);selectSheet(SHEETS[(i+1)%SHEETS.length].id)};
+function syncHeader(){const sh=sheetById(S.sheet),v=S.view&&viewById(S.view);
+ $('#syncTxt').textContent=S.sync&&sh.v&&S.view===sh.v?`同步自 ${sh.id}：同圖紙的 3D 視角 · Synced from ${sh.id}`:v?`${v.name} · ${v.zh||''} ${v.en||''}`:`自由視角 Free camera · ${S.cam.mode==='walk'?'漫遊 Walk':'環繞 Orbit'}`}
+
+/* ---------------- rail and menus ---------------- */
+const ICON={
+ reset:'<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/>',
+ walk:'<circle cx="13" cy="4.5" r="2"/><path d="M10.5 21l2-6 2.5 2.5V21M8 12.5l3-4.5 3.2 1.2 2 3.3M11 8l-1.2 6"/>',
+ cut:'<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 12.5l8 4 8-4" stroke-dasharray="2 2"/>',
+ furn:'<path d="M2.5 12s3.6-6.5 9.5-6.5S21.5 12 21.5 12 17.9 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+ layers:'<path d="M12 3.5l9 4.5-9 4.5L3 8z"/><path d="M3 12.5l9 4.5 9-4.5"/><path d="M3 16.5l9 4.5 9-4.5"/>',
+ revit:'<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M9.5 16.5v-9h3.2a2.6 2.6 0 0 1 0 5.2H9.5m3.3 0l3 3.8"/>',
+ more:'<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>'};
+const RAIL=[['reset','重設視角 Reset view'],['walk','漫遊 Walk mode'],['cut','剖切至本層 Cut at this floor'],['furn','顯示家具 Show furniture'],['layers','圖層與設計選項 Layers & options'],['revit','送到 Revit Send to Revit'],['more','更多 More']];
+$('#rail').innerHTML=RAIL.map(([k,t])=>`<button data-r="${k}" title="${t}" aria-label="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>${k==='revit'?'<span class="dot" id="rvDot"></span>':''}</button>`).join('');
+function railState(){const p=(k,v)=>$(`[data-r=${k}]`).setAttribute('aria-pressed',String(!!v));
+ p('walk',S.cam.mode==='walk');p('cut',!!S.cut);p('furn',!S.hide.has('furn'));p('revit',S.rvOpen);p('layers',$('#layers').open);
+ $('#rvDot').style.background=$('#rvOff').checked?'var(--mute)':'var(--ok)'}
+$('#rail').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.r;
+ if(k==='reset')setNav('home');
+ if(k==='walk')setWalk(S.cam.mode!=='walk');
+ if(k==='cut'){S.cut=S.cut?null:S.cam.floor;S.view=null;refreshVis();syncHeader();camMoved()}
+ if(k==='furn'){toggleCat('furn');$('#lyFurn').checked=!S.hide.has('furn')}
+ if(k==='layers'){const d=$('#layers');d.open=!d.open;if(d.open)d.scrollIntoView({block:'nearest',behavior:'smooth'})}
+ if(k==='revit'){S.rvOpen=!S.rvOpen;rvRender()}
+ if(k==='more'){$('#menu').hidden=!$('#menu').hidden}
+ railState()});
+$('#layers').addEventListener('toggle',railState);
+function toggleCat(c,on){if(on===undefined)on=S.hide.has(c);on?S.hide.delete(c):S.hide.add(c);refreshVis();camMoved();railState()}
+[['lyFurn','furn'],['lyLight','light'],['lyPlant','plant'],['lyGlass','glass']].forEach(([id,c])=>$('#'+id).addEventListener('change',e=>toggleCat(c,e.target.checked)));
+$$('input[name=opt]').forEach(r=>r.addEventListener('change',()=>{S.opt=$('#optB').checked?'B':'A';buildScene();drawSheet(false);camMoved();toast(`已切換至方案 ${S.opt} · Switched to option ${S.opt}`)}));
+$('#nHome').onclick=()=>setNav('home');$('#nFront').onclick=()=>setNav('front');$('#nRight').onclick=()=>setNav('right');$('#nTop').onclick=()=>setNav('top');
+$('#eyeH').addEventListener('change',e=>{S.cam.eyeH=+e.target.value;camMoved()});
+$('#floorSel').innerHTML=FLOORS.map(f=>`<option value="${f.id}">${f.id} ${f.zh}</option>`).join('');
+$('#floorSel').addEventListener('change',e=>setFloor(e.target.value,true));
+$('#sync').addEventListener('change',e=>{S.sync=e.target.checked;syncHeader();drawSheetOv()});
+$('#fov').addEventListener('input',e=>{S.cam.hfov=+e.target.value;$('#fovO').textContent=e.target.value+'°';camMoved()});
+$('#sMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.sMode=b.dataset.m;SV.mode=S.sMode;
+ $$('#sMode button').forEach(x=>x.classList.toggle('on',x===b));$('#sBody').className='pb sheet '+S.sMode;if(S.sMode!=='meas')S.meas=null;drawSheetOv()});
+$('#zIn').onclick=()=>SV.zoom(1.4);$('#zOut').onclick=()=>SV.zoom(1/1.4);$('#zFit').onclick=()=>SV.fit();$('#z100').onclick=()=>SV.setPct(100);
+$('#layoutSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.layout=b.dataset.l;layout()});
+function layout(){$$('#layoutSeg button').forEach(x=>x.classList.toggle('on',x.dataset.l===S.layout));const p=$('#panes');p.classList.toggle('quad',S.layout==='quad');
+ p.classList.toggle('max',!!S.max);$('#pSheet').classList.toggle('big',S.max==='sheet');$('#p3d').classList.toggle('big',S.max==='3d');
+ $('#sMax').textContent=S.max==='sheet'?'⤡':'⤢';$('#vMax').textContent=S.max==='3d'?'⤡':'⤢';requestAnimationFrame(()=>{SV.fit();SV2.fit();poke()})}
+$('#sMax').onclick=()=>{S.max=S.max==='sheet'?null:'sheet';layout()};$('#vMax').onclick=()=>{S.max=S.max==='3d'?null:'3d';layout()};
+$('#upl').addEventListener('change',e=>{const f=e.target.files[0];if(f)toast(`已選擇「${f.name}」· 原型不會上傳檔案 The prototype does not upload files`);e.target.value=''});
+$('#tplBtn').onclick=()=>toast('提送模板管理不在這個原型內 · Submission templates are not in this prototype');
+$('#mSave').onclick=()=>{$('#menu').hidden=true;addUserView(nextName(),false)};
+$('#mCopy').onclick=()=>{$('#menu').hidden=true;copy(JSON.stringify(payload().camera,null,2))};
+$('#mHelp').onclick=()=>{$('#menu').hidden=true;$('#help').showModal()};
+$('#helpBtn').onclick=()=>$('#help').showModal();
+
+/* ---------------- Send to Revit (simulated add-in) ---------------- */
+function cameraOut(){
+ const c=S.cam,B=basis(c),e=B.e.map(v=>+v.toFixed(3));
+ return{eye:e,forward:B.f.map(v=>+v.toFixed(4)),up:B.u.map(v=>+v.toFixed(4)),hfovDeg:Math.round(c.hfov)};
+}
+function mmdd(){const d=new Date();return String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')}
+function nextName(){const pre=($('#rvPrefix').value.trim()||'IM-SAMPLE').replace(/\s+/g,'-')+'-'+mmdd()+'-';
+ let n=1;while(allViews().some(v=>v.name===pre+String(n).padStart(2,'0')))n++;return pre+String(n).padStart(2,'0')}
+function payload(){return{type:'createView',id:'req-'+(undoSt.length+1),name:{prefix:$('#rvPrefix').value.trim()||'IM-SAMPLE',date:mmdd()},camera:cameraOut(),
+ options:{viewTemplate:$('#rvTpl').value.startsWith('無')?null:$('#rvTpl').value,cropToSectionBox:$('#rvCrop').checked}}}
+function warnings(){const c=S.cam,w=[];
+ if(c.mode==='walk')w.push(`視點高度 = ${c.floor} 樓面 + ${c.eyeH.toFixed(2)} m · Eye height = ${c.floor} level + ${c.eyeH.toFixed(2)} m`);
+ else w.push(`環繞視角以透視相機送出，焦距 ${c.dist.toFixed(1)} m · Orbit camera sent as perspective, focal distance ${c.dist.toFixed(1)} m`);
+ if($('#rvCrop').checked&&!S.cut)w.push('未啟用剖切框，已忽略裁切 · No section box active, crop ignored');
+ if(!$('#rvTpl').value.startsWith('無'))w.push(`已套用視圖樣板「${$('#rvTpl').value}」 · View template applied`);
+ return w}
+function rvRender(){
+ const r=$('#rv');r.hidden=!S.rvOpen;$('#hint').hidden=S.cam.mode!=='walk'||S.rvOpen||hintDone;
+ const off=$('#rvOff').checked,go=$('#rvGo');
+ $('#conn').textContent=off?'未連線 Offline':'已連線 Connected';$('#conn').classList.toggle('off',off);$('#offHint').hidden=!off;
+ go.disabled=off||S.revit==='busy';go.classList.toggle('busy',S.revit==='busy');
+ go.textContent=S.revit==='busy'?'處理中… Processing…':S.revit==='done'?'在 Revit 開啟 Open in Revit':'建立 3D 視角 Create 3D view';
+ const v=S.created;$('#rvRes').hidden=!(S.revit==='done'&&v);
+ if(v){$('#rvName').textContent=v.name;$('#rvWarnBtn').textContent=`${v.warn.length} 則提醒 notes`;$('#rvWarn').innerHTML=v.warn.map(x=>`<li>${esc(x)}</li>`).join('')}
+ rvPay();railState();
+}
+function rvPay(){if(!S.rvOpen)return;const p=payload();$('#rvPay').textContent=JSON.stringify(p,null,2);
+ $('#rvFt').textContent='Revit 內部單位為英尺 Revit internal units (ft): eye = ['+p.camera.eye.map(v=>(v/.3048).toFixed(3)).join(', ')+']'}
+$('#rvGo').onclick=()=>{
+ if(S.revit==='done'){toast(`已在 Revit 開啟「${S.created.name}」（模擬）· Opened in Revit (simulated)`);return}
+ S.revit='busy';rvRender();
+ setTimeout(()=>{if(S.revit!=='busy')return;const v=addUserView(nextName(),true);S.created=v;S.revit='done';rvRender()},1100);
+};
+function addUserView(name,revit){
+ const v={id:'U'+Date.now(),name,zh:revit?'送到 Revit':'已儲存',en:'',user:true,cam:structuredClone(S.cam),cut:S.cut,thumb:thumbOf(S.cam),warn:revit?warnings():[],revit};
+ act({label:'新增 3D 視角',do(){userViews.push(v);S.view=v.id;renderList();syncHeader()},undo(){userViews=userViews.filter(x=>x!==v);if(S.created===v){S.created=null;S.revit='idle';rvRender()}if(S.view===v.id)S.view=null;renderList();syncHeader()}});
+ toast(`已儲存：新增了 3D 視角「${name}」`,()=>undo());
+ if(S.list!=='views'){S.list='views';renderList()}
+ return v}
+$('#rvX').onclick=()=>{S.rvOpen=false;rvRender()};
+$('#rvWarnBtn').onclick=()=>{$('#rvWarn').hidden=!$('#rvWarn').hidden};
+['rvPrefix','rvTpl','rvCrop'].forEach(id=>$('#'+id).addEventListener('input',rvPay));
+$('#rvOff').addEventListener('change',()=>{if(S.revit==='busy')S.revit='idle';rvRender()});
+$('#rvCopy').onclick=()=>copy($('#rvPay').textContent);
+function copy(t){try{navigator.clipboard.writeText(t).then(()=>toast('已複製 Copied'),()=>toast('無法複製，請手動選取 Copy failed, select the text instead'))}catch{toast('無法複製 Copy failed')}}
+
+/* ---------------- thumbnails ---------------- */
+const tcv=document.createElement('canvas');tcv.width=240;tcv.height=140;const tcx=tcv.getContext('2d');let TBUF=null;
+function thumbOf(cam){TBUF??=makeBuf(240,140);render(TBUF,cam);tcx.putImageData(TBUF.img,0,0);return tcv.toDataURL('image/jpeg',.78)}
+function makeThumbs(i=0){if(i>=PRESETS.length){renderList();return}const v=PRESETS[i],cut=S.cut;S.cut=v.cut;refreshVis();thumbs[v.id]=thumbOf(v.cam);S.cut=cut;refreshVis();setTimeout(()=>makeThumbs(i+1),30)}
+
+/* ---------------- undo / redo, toast ---------------- */
+function act(a){a.do();undoSt.push(a);redoSt.length=0;undoUI()}
+function undo(){const a=undoSt.pop();if(!a)return;a.undo();redoSt.push(a);undoUI();toast(`已復原：${a.label} · Undone`)}
+function redo(){const a=redoSt.pop();if(!a)return;a.do();undoSt.push(a);undoUI();toast(`已重做：${a.label} · Redone`)}
+function undoUI(){$('#undo').disabled=!undoSt.length;$('#redo').disabled=!redoSt.length}
+$('#undo').onclick=undo;$('#redo').onclick=redo;
+let tT=0;
+function toast(msg,onUndo){const t=$('#toast');clearTimeout(tT);
+ t.innerHTML=`<span>${esc(msg)}</span>${onUndo?'<button id="tUndo">復原 Undo</button>':''}<button class="tx" id="tX" aria-label="關閉 Close">✕</button>`;t.hidden=false;
+ if(onUndo)$('#tUndo').onclick=()=>{t.hidden=true;onUndo()};$('#tX').onclick=()=>{t.hidden=true};
+ tT=setTimeout(()=>{t.hidden=true},onUndo?8000:3500)}
+
+/* ---------------- info pane ---------------- */
+function overlays(){
+ drawSheetOv();drawMiniOv();
+ const c=S.cam,e=eyeOf(c),ft=v=>{const t=v/.3048,s=t<0?'-':'',a=Math.abs(t),f=Math.floor(a),i=(a-f)*12;return`${s}${f}' ${i.toFixed(1)}"`};
+ const rows=[['模式 Mode',c.mode==='walk'?'漫遊 Walk':'環繞 Orbit'],['樓層 Floor',c.floor],['視點 Eye (m)',e.map(v=>v.toFixed(2)).join(', ')],['視點 Eye (ft-in)',e.map(ft).join(', ')],
+  ['方位 Yaw',((c.yaw*R2D)%360+360)%360|0],['俯仰 Pitch',(c.pitch*R2D).toFixed(1)+'°'],['剖切 Cut',S.cut||'—']];
+ if(c.mode==='walk')rows.splice(2,0,['人視高 Eye height',Math.round(c.eyeH*100)+' cm']);
+ $('#camDl').innerHTML=rows.map(r=>`<dt>${r[0]}</dt><dd>${esc(r[1])}</dd>`).join('');
+ $('#fov').value=c.hfov;$('#fovO').textContent=Math.round(c.hfov)+'°';
+ rvPay();
+}
+
+/* ---------------- other tabs ---------------- */
+const PROJ=[{n:'示範大樓 Sample Tower',d:'三層辦公及餐廳 · 3 levels, offices and cafeteria',s:'基本設計 Basic design',c:5},{n:'海濱辦公室 Harbour Office',d:'室內改建 · Interior fit-out',s:'概念設計 Concept',c:12}];
+$('#projList').innerHTML=PROJ.map((p,i)=>`<div class="proj"><h2>${esc(p.n)}</h2><p>${esc(p.d)}<br>${esc(p.s)} · ${p.c} 張圖紙 sheets</p><button class="btn" data-p="${i}">開啟 Open</button></div>`).join('');
+$('#projList').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.p!=='0')toast('原型只有示範大樓 · The prototype has one sample project');setTab('model')});
+const ISSUES=[{id:'IS-014',t:'餐廳窗台高度與家具衝突 Sill height clashes with sofa',st:'open',a:'陳 Chan',sh:'A101',v:'V2'},{id:'IS-017',t:'屋頂護欄高度待確認 Confirm parapet height',st:'rev',a:'李 Lee',sh:'A103',v:'V3'},{id:'IS-021',t:'二樓會議室門向 Door swing in Meeting A',st:'done',a:'黃 Wong',sh:'A102',v:'V4'}];
+const STL={open:['未處理 Open','st-open'],rev:['審閱中 In review','st-rev'],done:['已完成 Closed','st-done']};
+$('#issueRows').innerHTML=ISSUES.map(i=>`<tr><td>${i.id}</td><td>${esc(i.t)}</td><td class="${STL[i.st][1]}">${STL[i.st][0]}</td><td>${esc(i.a)}</td><td>${i.sh}</td><td><button class="btn" data-i="${i.id}">開啟視角 Open view</button></td></tr>`).join('');
+$('#issueRows').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const i=ISSUES.find(x=>x.id===b.dataset.i);setTab('model');S.sheet=i.sh;drawSheet(true);loadView(i.v,'sheet')});
+$('#kStart').innerHTML=PRESETS.map(v=>`<option value="${v.id}">${v.name} ${v.zh}</option>`).join('');
+$('#kForm').addEventListener('submit',e=>{e.preventDefault();toast('已儲存展示站設定（原型）· Kiosk settings saved (prototype)')});
+function setTab(t){S.tab=t;$$('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===t)));
+ ['model','projects','issues','kiosk'].forEach(k=>$('#v-'+k).hidden=k!==t);if(t==='model')requestAnimationFrame(()=>{SV.fit();poke()})}
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.tab)});
+
+/* ---------------- boot ---------------- */
+new ResizeObserver(()=>poke()).observe($('#vp'));
+const KF=['kStart','kIdle','kWalk','kMark','kRevit','rvPrefix','rvTpl','rvCrop'];
+function start(d){
+ d=d||{};
+ if(d.opt){S.opt=d.opt;$('#opt'+d.opt).checked=true}
+ if(d.hide){S.hide=new Set(d.hide);[['lyFurn','furn'],['lyLight','light'],['lyPlant','plant'],['lyGlass','glass']].forEach(([id,c])=>$('#'+id).checked=!S.hide.has(c))}
+ if(d.userViews)userViews=d.userViews;
+ if(d.marks)Object.assign(marks,d.marks);
+ if(d.fields)for(const[id,v]of Object.entries(d.fields)){const e=$('#'+id);if(e)e.type==='checkbox'?e.checked=v:e.value=v}
+ if(typeof d.sync==='boolean'){S.sync=d.sync;$('#sync').checked=d.sync}
+ if(d.layout)S.layout=d.layout;
+ buildScene();
+ if(d.sheet&&sheetById(d.sheet))S.sheet=d.sheet;
+ drawSheet(true);
+ if(d.cam){S.cam=d.cam;S.cut=d.cut||null;S.view=d.view||null;refreshVis()}
+ $('#floorSel').value=S.cam.floor;
+ if(d.list)S.list=d.list;
+ layout();uiWalk();rvRender();syncHeader();renderList();undoUI();
+ if(d.tab)setTab(d.tab);
+ requestAnimationFrame(frame);setTimeout(()=>makeThumbs(),300);
+}
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({opt:S.opt,hide:[...S.hide],userViews,marks,sync:S.sync,layout:S.layout,sheet:S.sheet,cam:S.cam,cut:S.cut,view:S.view,list:S.list,tab:S.tab,
+ fields:Object.fromEntries(KF.map(id=>{const e=$('#'+id);return[id,e.type==='checkbox'?e.checked:e.value]}))}));
+hot?.ready?hot.ready(start):start(hot?.data??{});
+}
+</script>
+</body>
+</html>
