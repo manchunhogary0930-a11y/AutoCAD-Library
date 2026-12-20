@@ -30,6 +30,7 @@ namespace PlanSync.Bridge.Server
         private readonly int _maxMessageBytes;
         private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
         private bool _closeSent;
+        private bool _lingerOnClose;
 
         public WebSocketConnection(Stream stream, int maxMessageBytes)
         {
@@ -98,7 +99,7 @@ namespace PlanSync.Bridge.Server
                         return null;
                     case 0x8: // close
                         var code = payload.Length >= 2 ? (ushort)((payload[0] << 8) | payload[1]) : CloseCodes.Normal;
-                        await CloseAsync(code == 1005 || code == 1006 ? CloseCodes.Normal : code, "").ConfigureAwait(false);
+                        await CloseAsync(code == 1005 || code == 1006 ? CloseCodes.Normal : code, "", reply: true).ConfigureAwait(false);
                         IsClosed = true;
                         return null;
                     case 0x9: // ping
@@ -130,10 +131,12 @@ namespace PlanSync.Bridge.Server
         public Task SendTextAsync(string text, CancellationToken ct) =>
             SendFrameAsync(0x1, Encoding.UTF8.GetBytes(text), ct);
 
-        public async Task CloseAsync(ushort code, string reason)
+        /// <summary>Sends a Close frame. <paramref name="reply"/> is true when answering the client's own Close.</summary>
+        public async Task CloseAsync(ushort code, string reason, bool reply = false)
         {
             if (_closeSent) { IsClosed = true; return; }
             _closeSent = true;
+            _lingerOnClose = !reply;
             var r = Encoding.UTF8.GetBytes(reason ?? "");
             if (r.Length > 123) Array.Resize(ref r, 123);
             var payload = new byte[2 + r.Length];
@@ -186,6 +189,40 @@ namespace PlanSync.Bridge.Server
                 read += n;
             }
             return true;
+        }
+
+        /// <summary>
+        /// After this side started the close (bad or oversized message), reads and discards what the client
+        /// still sends, for a short while, before the socket is closed. Closing a socket with unread data makes
+        /// Windows send a reset, and the client would then lose the Close frame and its reason code.
+        /// </summary>
+        public async Task LingerAsync(TimeSpan max, long maxBytes = 16L * 1024 * 1024)
+        {
+            if (!_lingerOnClose) return;
+            var buf = new byte[16 * 1024];
+            var until = DateTime.UtcNow + max;
+            long total = 0;
+            using (var cts = new CancellationTokenSource())
+            {
+                try
+                {
+                    while (total < maxBytes)
+                    {
+                        var left = until - DateTime.UtcNow;
+                        if (left <= TimeSpan.Zero) return;
+                        // .NET Framework ignores the token on socket reads, so race the read against a timer as well.
+                        var read = _stream.ReadAsync(buf, 0, buf.Length, cts.Token);
+                        if (await Task.WhenAny(read, Task.Delay(left)).ConfigureAwait(false) != read) { cts.Cancel(); return; }
+                        var n = await read.ConfigureAwait(false);
+                        if (n == 0) return;
+                        total += n;
+                    }
+                }
+                catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is OperationCanceledException || e is NotSupportedException)
+                {
+                    // Gone already.
+                }
+            }
         }
 
         public void Dispose()

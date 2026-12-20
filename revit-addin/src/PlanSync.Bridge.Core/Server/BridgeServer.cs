@@ -157,6 +157,7 @@ namespace PlanSync.Bridge.Server
                 finally
                 {
                     _clients.TryRemove(session.Id, out _);
+                    await conn.LingerAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
                     conn.Dispose();
                     Log?.Invoke($"[{session.Id}] disconnected");
                 }
