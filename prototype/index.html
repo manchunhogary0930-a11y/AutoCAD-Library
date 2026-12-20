@@ -1129,6 +1129,9 @@ function start(d){
  if(d.userViews)userViews=d.userViews;
  if(d.marks)Object.assign(marks,d.marks);
  if(d.fields)for(const[id,v]of Object.entries(d.fields)){const e=$('#'+id);if(e)e.type==='checkbox'?e.checked=v:e.value=v}
+ // Served by the portable app: talk to its bridge (its demo Revit, or the real add-in) and use the token it handed over.
+ const PX=window.PLANSYNC_PORTABLE;
+ if(PX&&PX.bridge&&!d.fields){$('#rvMode').value='local';$('#rvUrl').value=PX.bridge;if(PX.token)tokenSet(PX.token)}
  if(typeof d.sync==='boolean'){S.sync=d.sync;$('#sync').checked=d.sync}
  if(d.layout)S.layout=d.layout;
  buildScene();

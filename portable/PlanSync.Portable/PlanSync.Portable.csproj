@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    PlanSync Portable: one .exe that serves the PlanSync web app on this computer and opens it.
+    It also runs a demo stand-in for Revit, so Send to Revit can be tried without Revit.
+    Build the Windows exe (also works on Linux or macOS):
+      dotnet publish PlanSync.Portable -c Release -r win-x64
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>PlanSync</AssemblyName>
+    <RootNamespace>PlanSync.Portable</RootNamespace>
+    <Version>0.1.0</Version>
+    <Company>PlanSync</Company>
+    <Product>PlanSync Portable</Product>
+    <Description>PlanSync drawings and model workspace (portable)</Description>
+    <Deterministic>true</Deterministic>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationIcon Condition="Exists('plansync.ico')">plansync.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- dotnet publish: one self-contained file, no .NET install needed on the PC. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <DebugType>none</DebugType>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\revit-addin\src\PlanSync.Bridge.Core\PlanSync.Bridge.Core.csproj" />
+    <EmbeddedResource Include="..\..\prototype\index.html" LogicalName="PlanSync.index.html" />
+  </ItemGroup>
+</Project>
