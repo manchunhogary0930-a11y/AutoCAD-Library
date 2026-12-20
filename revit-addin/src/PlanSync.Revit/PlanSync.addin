@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>PlanSync</Name>
+    <Assembly>PlanSync\PlanSync.Revit.dll</Assembly>
+    <AddInId>e1c6a28f-794d-4cc2-86d4-27991530615c</AddInId>
+    <FullClassName>PlanSync.Revit.App</FullClassName>
+    <VendorId>PLNS</VendorId>
+    <VendorDescription>PlanSync: link the web drawings and model workspace to Revit</VendorDescription>
+  </AddIn>
+</RevitAddIns>

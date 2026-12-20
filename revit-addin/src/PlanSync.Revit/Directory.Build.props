@@ -1,0 +1,9 @@
+<Project>
+  <!-- Imported before the SDK, so each Revit version gets its own obj folder. -->
+  <Import Project="..\..\Directory.Build.props" />
+  <PropertyGroup>
+    <RevitVersion Condition="'$(RevitVersion)' == ''">2024</RevitVersion>
+    <BaseIntermediateOutputPath>obj\R$(RevitVersion)\</BaseIntermediateOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;bin\**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>
