@@ -2,7 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 
-namespace PlanSync.Portable
+namespace PlanSync.Server
 {
     /// <summary>Opens the app in its own window where it can (Edge or Chrome app mode), else in the default browser.</summary>
     internal static class Browser

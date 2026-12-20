@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    PlanSync for Windows: a desktop app window (WinForms + Microsoft Edge WebView2) around the web app,
+    with the demo Revit built in. One portable exe, no install, no .NET needed on the PC.
+      dotnet publish PlanSync.Desktop -c Release -r win-x64 -o dist
+    (Builds on Windows, macOS or Linux; it runs on Windows 10 and 11.)
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>PlanSync</AssemblyName>
+    <RootNamespace>PlanSync.Desktop</RootNamespace>
+    <Description>PlanSync drawings and model workspace</Description>
+    <ApplicationIcon>plansync.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+    <ApplicationDefaultFont>Segoe UI, 9pt</ApplicationDefaultFont>
+  </PropertyGroup>
+
+  <!-- dotnet publish -r win-x64: one self-contained file. WinForms cannot be trimmed, so the runtime goes in whole (compressed). -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en;zh-Hant</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <ProjectReference Include="..\PlanSync.Host\PlanSync.Host.csproj" />
+    <EmbeddedResource Include="plansync.ico" LogicalName="PlanSync.icon.ico" />
+  </ItemGroup>
+
+  <!-- The WebView2 package always adds its WPF control too; this app is WinForms only. -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

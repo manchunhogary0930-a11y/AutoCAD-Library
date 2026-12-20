@@ -8,7 +8,7 @@ A web workspace that shows 2D drawing sheets and the 3D building model side by s
 |---|---|
 | [`docs/feature-spec.md`](docs/feature-spec.md) | Feature specification: requirements with priorities, the Revit bridge protocol, camera conversion, data model, milestones |
 | [`prototype/index.html`](prototype/index.html) | Clickable UI prototype in one file, with no dependencies. Open it in a browser. |
-| [`portable/`](portable/README.md) | **PlanSync.exe**: the app as one portable Windows exe for review, with a built-in demo Revit. Download [`portable/dist/PlanSync.exe`](portable/dist/PlanSync.exe). |
+| [`portable/`](portable/README.md) | **PlanSync.exe**: the app as a portable Windows desktop app (own window, menus, status bar) with a built-in demo Revit. Download [`portable/dist/PlanSync.exe`](portable/dist/PlanSync.exe). |
 | [`revit-addin/`](revit-addin/README.md) | Revit add-in (2024, 2025, 2026) behind **Send to Revit**, with its bridge, tests and a dev host |
 
 ### What the prototype does

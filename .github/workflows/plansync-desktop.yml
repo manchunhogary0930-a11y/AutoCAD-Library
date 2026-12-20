@@ -1,0 +1,52 @@
+name: PlanSync desktop (Windows)
+
+on:
+  push:
+    paths:
+      - "portable/**"
+      - "prototype/**"
+      - "revit-addin/src/PlanSync.Bridge.Core/**"
+      - ".github/workflows/plansync-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Bridge tests
+        run: dotnet test revit-addin/tests/PlanSync.Bridge.Tests -c Release
+
+      - name: Build PlanSync.exe
+        run: dotnet publish portable/PlanSync.Desktop -c Release -r win-x64 -o out
+
+      - name: Start the app and check its window loads the page
+        shell: pwsh
+        run: |
+          $p = Start-Process out/PlanSync.exe -PassThru
+          $page = $false; $window = $false
+          for ($i = 0; $i -lt 90 -and -not ($page -and $window); $i++) {
+            Start-Sleep -Seconds 1
+            try { $page = (Invoke-WebRequest http://127.0.0.1:47810/plansync-portable -UseBasicParsing).Content -eq 'PlanSync Portable' } catch { }
+            $p.Refresh()
+            # The window title comes from the page's <title>, so this proves WebView2 loaded the app.
+            $window = $p.MainWindowTitle -like 'PlanSync drawings*'
+          }
+          "Page served: $page"
+          "Window title: '$($p.MainWindowTitle)'"
+          Stop-Process -Id $p.Id -Force
+          if (-not ($page -and $window)) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlanSync-win-x64
+          path: out/PlanSync.exe

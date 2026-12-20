@@ -8,12 +8,12 @@ using System.Threading.Tasks;
 using PlanSync.Bridge.Security;
 using PlanSync.Bridge.Server;
 
-namespace PlanSync.Portable
+namespace PlanSync.Host
 {
     /// <summary>
     /// Serves the PlanSync web app on 127.0.0.1 only. One page, read-only, one request per connection.
     /// </summary>
-    internal sealed class WebHost : IDisposable
+    public sealed class WebHost : IDisposable
     {
         public const string HealthPath = "/plansync-portable";
         public const string HealthText = "PlanSync Portable";

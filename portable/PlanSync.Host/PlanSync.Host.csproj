@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shared by the desktop app and the headless server: serves the web app and runs the demo Revit. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\revit-addin\src\PlanSync.Bridge.Core\PlanSync.Bridge.Core.csproj" />
+    <EmbeddedResource Include="..\..\prototype\index.html" LogicalName="PlanSync.index.html" />
+  </ItemGroup>
+</Project>

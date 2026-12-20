@@ -1,79 +1,95 @@
-# PlanSync Portable
+# PlanSync for Windows (portable desktop app)
 
-One Windows `.exe` for reviewing PlanSync. Copy it anywhere and double-click it. There is no installer, and it needs no .NET, no Revit and no internet.
+**PlanSync.exe** is a Windows desktop app: its own window, taskbar icon, menu bar and status bar. It isn't a browser tab, and it doesn't open a console. Copy the one file anywhere and double-click it. There's no installer, and it needs no .NET, no Revit and no internet.
 
-Download: [`dist/PlanSync.exe`](dist/PlanSync.exe) (about 11 MB, Windows 10 or 11, 64-bit).
+Download: [`dist/PlanSync.exe`](dist/PlanSync.exe) (about 67 MB, Windows 10 or 11, 64-bit).
 
-## What happens when you open it
+## Using it
 
-1. A small console window opens. It shows the app address, the Revit mode and the commands you can type.
-2. The app opens in its own window. It uses Microsoft Edge's app mode (no tabs or address bar), or Chrome, or your default browser.
-3. **Send to Revit** is already connected to a **demo Revit** inside the exe. Create view, Open, Undo and Redo all work, and the console logs each request as Revit would get it.
-4. If Revit is already running with the PlanSync add-in (see [`revit-addin/`](../revit-addin/README.md)), there is no demo. The app talks to the real Revit instead, and you pair once with the code Revit shows.
+- **Send to Revit** is already connected to a **demo Revit** built into the app, so Create view, Open, Undo and Redo all work without Revit.
+- If Revit is running with the PlanSync add-in (see [`revit-addin/`](../revit-addin/README.md)), the app uses the real Revit instead. Pair once with the code Revit shows.
+- Opening the exe again brings the open window to the front. The app remembers its window size and position.
 
-Close the console window, or type `quit`, to stop it.
+### Menus
 
-### Console commands
-
-| Command | What it does |
+| Menu | Items |
 |---|---|
-| `open` | Opens another app window |
-| `views` | Lists the demo Revit's views, including the ones PlanSync made |
-| `nodoc`, `doc`, `readonly` | Makes the demo Revit act as if no model is open, a model is open, or the model is read-only, so you can see how the app reacts |
-| `code` | Makes a new pairing code, for pairing another browser by hand |
-| `quit` | Stops the app |
+| 檔案 File | Reload (F5) · Open in browser · Exit |
+| 檢視 View | Zoom in, Zoom out, Actual size (Ctrl +, Ctrl −, Ctrl 0) · Full screen (F11) · Developer tools (F12) |
+| Revit | Which Revit is in use · Demo Revit state: Model open, No model open, Model read-only · Demo Revit views… · New pairing code… · Activity log… (Ctrl L) |
+| 說明 Help | About PlanSync (versions, addresses, data folder) |
 
-### Options
+The status bar shows which Revit is in use (demo or add-in), the model, the pairing code and the app's local address. **Revit › Activity log** shows each connection, pairing, view created and view deleted as the bridge sees it.
+
+### Command-line options
 
 ```
-PlanSync.exe --port 47810 --bridge-port 47811 --no-demo --no-browser --delay-ms 600
+PlanSync.exe --port 47810 --bridge-port 47811 --no-demo --delay-ms 600
 ```
 
 | Option | Default | Use |
 |---|---|---|
-| `--port` | 47810 | Port for the app page. If it's taken, the app picks a free one. |
+| `--port` | 47810 | Local port for the app page. If it's taken, the app picks a free one. |
 | `--bridge-port` | 47811 | Port of the Revit bridge. It must match the add-in's `bridge.json`. |
 | `--no-demo` | off | Never start the demo Revit; only use the real add-in |
-| `--no-browser` | off | Only print the address |
 | `--delay-ms` | 600 | How long the demo Revit takes per request |
 
-If you open the exe while it's already running, it only opens another window on the running copy.
+### What it writes
+
+Everything goes in `%LOCALAPPDATA%\PlanSync`:
+- `WebView2\`: the page's own storage, such as the Revit token and saved views
+- `window.txt`: window size and position
+
+At start-up, .NET unpacks the WebView2 loader DLL to `%TEMP%\.net\PlanSync\`. To remove the app completely, delete the exe and those two folders.
 
 ## Design notes for review
 
-**Why one exe with a browser window.** The app is a single web page. A small, self-contained .NET 8 program serves that page on `127.0.0.1` and opens Edge in app mode. Every Windows 10 and 11 PC has Edge, so the exe stays about 11 MB and needs nothing installed. The alternatives were Electron (about 150 MB) and WebView2 inside WinForms (about 60 MB, and it can't be tested without Windows). Edge app mode looks the same as those to a reviewer.
+**Why WebView2 inside a WinForms window.** The app is one web page (`prototype/index.html`), with a 3D renderer, a sheet viewer and the Revit panel. Rewriting that in native controls would mean building the app twice. Instead, a native Windows window hosts the page through **Microsoft Edge WebView2**, the component Teams, Outlook and Office use. It comes with Windows 11 and is installed on Windows 10 by Windows Update. WebView2 is configured to behave like an app, not a browser:
+- no browser right-click menu, address bar, Find or Print
+- links to other sites open in your normal browser
+- the menu bar has its own shortcut keys
 
-**What's inside.**
+Electron was the alternative. It would bundle its own browser (about 150 MB) and needs a Node.js build, so it gains nothing here.
 
-| Part | Source |
+**Parts.**
+
+| Project | What it is |
 |---|---|
-| The web app, embedded as a resource | [`prototype/index.html`](../prototype/index.html) |
-| The Revit bridge (WebSocket server, pairing, protocol), the same code the Revit add-in uses | [`revit-addin/src/PlanSync.Bridge.Core`](../revit-addin/src/PlanSync.Bridge.Core) |
-| The demo Revit (in-memory views, same error rules) | `PlanSync.Bridge.Core/Testing/InMemoryExecutor.cs` |
-| Page server, browser launch, console | [`PlanSync.Portable/`](PlanSync.Portable) |
+| [`PlanSync.Desktop`](PlanSync.Desktop) | The Windows app: window, menus, status bar, activity log, single instance, window position. Output: `PlanSync.exe`. |
+| [`PlanSync.Host`](PlanSync.Host) | Shared engine: serves the embedded page on `127.0.0.1` and runs the demo Revit on the bridge port, or steps aside for the real add-in |
+| [`PlanSync.Server`](PlanSync.Server) | The same engine without a window, for macOS, Linux and automated tests (`plansync-server`). It opens the default browser. |
+| [`revit-addin/src/PlanSync.Bridge.Core`](../revit-addin/src/PlanSync.Bridge.Core) | The Revit bridge (WebSocket server, pairing, protocol), the same code the Revit add-in uses |
 
-**How the page finds Revit.** Before serving the page, the exe adds one line to it: `window.PLANSYNC_PORTABLE = { bridge, token }`. With the demo Revit, the exe pairs itself and hands the page a ready token, so the reviewer never sees a pairing code. With the real add-in, no token is given and the reviewer pairs once. Opened outside the exe, the page behaves exactly as before.
+**How the page finds Revit.** Before serving the page, the engine adds one line: `window.PLANSYNC_PORTABLE = { bridge, token }`. With the demo Revit, the engine pairs itself and hands the page a ready token, so reviewers never see a pairing code. With the real add-in, no token is given, so pairing works exactly as it does with Revit. Opened as a plain file, the page behaves as before.
 
 **Safety.**
 - Both ports listen on `127.0.0.1` only, so other computers can't reach them.
-- The page server answers only requests whose Host is this computer. This blocks DNS-rebinding pages.
-- The page server only answers `GET`/`HEAD` for the one page, and never reads or writes files.
-- The demo token lives only in memory and ends when the exe closes.
-- The exe writes nothing to disk. The browser keeps the app's own settings, such as the token and saved views, in its local storage for `127.0.0.1:47810`.
+- The page server answers only requests whose Host is this computer, which blocks DNS-rebinding pages. It answers only `GET`/`HEAD` for the one page.
+- The window only shows pages from its own local address; everything else goes to the normal browser.
+- The demo token lives only in memory and ends when the app closes.
 
 **Known limits.**
-- **Unsigned:** the exe isn't code-signed, so Windows SmartScreen will say "Windows protected your PC". Choose *More info → Run anyway*. Signing needs a code-signing certificate.
-- **Windows build not run on Windows:** the exe was built on Linux. The same code was tested here as a Linux build: the app pairs by itself; create, open, undo and reload work; another copy hands over to the running one; the real-add-in mode works; requests from other hosts get 403 and POSTs get 405. Edge app mode and the console on Windows were not seen running.
+- **Unsigned:** the exe isn't code-signed, so Windows SmartScreen says "Windows protected your PC". Choose *More info → Run anyway*. Signing needs a code-signing certificate.
+- **Size:** about 67 MB, because WinForms can't be trimmed and the .NET runtime is bundled so nothing needs installing. A version that requires the .NET 8 Desktop Runtime to be installed would be about 1 MB.
+- **No WebView2 Runtime:** on PCs without it (rare: some Windows 10 LTSC or locked-down builds), the app offers Microsoft's download page or opens the app in the browser instead.
 - **Fonts:** the page asks Google Fonts for its typefaces. Offline, it falls back to system fonts.
-- **Sample data only:** the building is the prototype's built-in sample. No real models are loaded.
+- **Sample data only:** the building is the prototype's built-in sample.
 
 ## Building
 
-Needs the .NET 8 SDK on Windows, macOS or Linux.
+Needs the .NET 8 SDK. The Windows app builds on Windows, or on macOS or Linux with Microsoft's SDK (Linux distribution builds of .NET leave out the Windows desktop parts).
 
 ```bash
 cd portable
-dotnet publish PlanSync.Portable -c Release -r win-x64 -o dist
+dotnet publish PlanSync.Desktop -c Release -r win-x64 -o dist
 ```
 
-`-r linux-x64` or `-r osx-arm64` build the same app for those systems. The page is embedded at build time, so rebuild after changing `prototype/index.html`.
+The headless engine, for any OS:
+
+```bash
+dotnet publish PlanSync.Server -c Release -r linux-x64 -o out
+```
+
+The page is embedded at build time, so rebuild after changing `prototype/index.html`.
+
+The GitHub workflow [`plansync-desktop.yml`](../.github/workflows/plansync-desktop.yml) runs on a Windows machine. It runs the bridge tests, builds `PlanSync.exe`, starts it, and checks that the window loads the app. The built exe is attached to each run.
