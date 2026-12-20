@@ -1,0 +1,3 @@
+*.lsp text eol=crlf
+*.dxf -diff
+*.png binary
