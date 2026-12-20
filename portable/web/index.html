@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACL Library</title>
+<style>
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673;
+  --line: #dde1e6; --accent: #0b6bcb; --accent-ink: #ffffff;
+  --draw: #1b1f24; --tile: #fbfbfc; --ok: #1a7f37; --err: #c62828;
+  --chip: #eef2f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181c; --panel: #1d2126; --ink: #e8eaed; --muted: #9aa3ae;
+    --line: #2e343b; --accent: #4c9eea; --accent-ink: #0b1420;
+    --draw: #e8eaed; --tile: #171a1e; --ok: #4ac26b; --err: #ff6b6b;
+    --chip: #262b31;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 "Segoe UI", system-ui, -apple-system, "Microsoft JhengHei", "PingFang TC", sans-serif; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+.top { display: flex; align-items: center; gap: 16px; padding: 14px 0; flex-wrap: wrap; }
+.top h1 { font-size: 20px; margin: 0; font-weight: 600; }
+.top h1 small { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 14px; }
+.top .sp { flex: 1; }
+button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  padding: 7px 14px; border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-flex;
+  align-items: center; gap: 6px; white-space: nowrap; }
+button:hover, .btn:hover { border-color: var(--accent); }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.primary:hover { filter: brightness(1.08); }
+.small { padding: 4px 10px; font-size: 13px; }
+main.wrap { padding-top: 22px; padding-bottom: 48px; }
+.setup { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 26px; }
+.setup h2 { margin: 0 0 12px; font-size: 16px; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.step { display: flex; gap: 10px; min-width: 0; }
+.num { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--chip);
+  display: grid; place-items: center; font-weight: 600; font-size: 13px; }
+.step p { margin: 2px 0 8px; }
+.step .row { display: flex; gap: 6px; }
+input[type=text] { font: inherit; flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+code, .path { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; }
+.path { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 10px; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.status { font-size: 13px; margin-top: 6px; min-height: 20px; }
+.status.ok { color: var(--ok); } .status.err { color: var(--err); }
+.hint { color: var(--muted); font-size: 13px; }
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tab { border-radius: 999px; padding: 5px 14px; font-size: 14px; }
+.tab[aria-pressed=true] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.toolbar input { max-width: 260px; }
+section.family { margin-bottom: 30px; }
+section.family h3 { margin: 0 0 4px; font-size: 17px; }
+section.family .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  display: flex; flex-direction: column; }
+.pic { background: var(--tile); color: var(--draw); height: 150px; padding: 16px; display: grid; place-items: center;
+  border-bottom: 1px solid var(--line); }
+.pic svg { width: 100%; height: 100%; }
+.info { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.name { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.desc { color: var(--muted); font-size: 12.5px; flex: 1; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 12px; overflow: hidden; font-size: 14px; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; background: var(--chip); }
+tr:last-child td { border-bottom: 0; }
+h2.sec { font-size: 17px; margin: 34px 0 10px; }
+.empty { color: var(--muted); padding: 20px 0; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--panel);
+  padding: 8px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast.on { opacity: 1; }
+.stopped { position: fixed; inset: 0; background: var(--bg); display: none; place-items: center; text-align: center; padding: 20px; }
+.stopped.on { display: grid; }
+footer { color: var(--muted); font-size: 13px; padding-top: 24px; }
+@media (max-width: 860px) { .steps { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .wrap { padding-left: 16px; padding-right: 16px; } .top h1 { width: 100%; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <h1>AutoCAD Library <small>圖塊庫 · v{{.Version}}</small></h1>
+    <span class="sp"></span>
+    <a class="btn dl" href="/download/ACL-Library.zip">Download everything (.zip)</a>
+    <button id="quit" title="Stop the app">Quit</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="setup">
+    <h2>Set up in AutoCAD</h2>
+    <div class="steps">
+      <div class="step"><span class="num">1</span><div style="flex:1;min-width:0">
+        <p>Unpack the library into a folder. It stays there for AutoCAD to load.</p>
+        <div class="row">
+          <input type="text" id="folder" value="{{.Folder}}" spellcheck="false" aria-label="Folder">
+          <button class="primary" id="extract">Unpack</button>
+        </div>
+        <div class="status" id="exStatus"></div>
+      </div></div>
+      <div class="step"><span class="num">2</span><div style="flex:1;min-width:0">
+        <p>In AutoCAD, run <code>APPLOAD</code> and load this file. Add it to the <i>Startup Suite</i> to load it every time.</p>
+        <div class="row">
+          <span class="path" id="lispPath">…\ACL-Library\lisp\acl-library.lsp</span>
+          <button class="small" id="copyLisp">Copy</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button class="small" id="openFolder" disabled>Open folder</button>
+          <a class="btn small" href="/files/lisp/acl-library.lsp?download">Download .lsp only</a>
+        </div>
+      </div></div>
+      <div class="step"><span class="num">3</span><div>
+        <p>Type <code>ACLHELP</code> to list the commands, or start with <code>SECMARK</code>, <code>TCHAIRS</code> or <code>NARROW</code>.</p>
+        <p class="hint">If AutoCAD warns the file is not in a trusted location, add the folder under OPTIONS › Files › Trusted Locations, or choose Load.</p>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="tabs" id="tabs"></div>
+    <input type="text" id="search" placeholder="Search blocks" aria-label="Search blocks">
+  </div>
+  <div id="families"></div>
+
+  <h2 class="sec">Commands</h2>
+  <table>
+    <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>SECMARK</code></td><td>Section marker (剖面索號). Asks for the section and sheet numbers, the circle centre, the end of the cut line and the viewing side. Any angle; text stays the right way up.</td></tr>
+      <tr><td><code>TCHAIRS</code></td><td>Table and chairs (桌椅組). Asks for centre, length, width and rotation. One chair per 600 mm along each side, at least one per side. The set is one block.</td></tr>
+      <tr><td><code>TCSIZE</code></td><td>Pick a table set and give a new size. The table is redrawn and the chairs re-counted, in place.</td></tr>
+      <tr><td><code>NARROW</code></td><td>North arrow (指北針). Pick style 1 to 9, the location and the direction of north.</td></tr>
+      <tr><td><code>NSTYLE</code></td><td>Select north arrows and switch them to another style.</td></tr>
+      <tr><td><code>ACLSCALE</code></td><td>Scale for section markers and north arrows. Default 1:100.</td></tr>
+      <tr><td><code>ACLBLOCKS</code></td><td>Defines every library block in the drawing, for INSERT, DesignCenter or tool palettes.</td></tr>
+      <tr><td><code>ACLHELP</code></td><td>Lists the commands.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="sec">More</h2>
+  <div class="actions">
+    <a class="btn" href="/files/blocks/acl-catalogue.dxf?download">Catalogue DXF (1:100)</a>
+    <a class="btn" href="/files/docs/dynamic-blocks.md?download">Dynamic block steps (.md)</a>
+    <a class="btn" href="/files/docs/ai-prompts.md?download">AI prompts, English and 中文 (.md)</a>
+  </div>
+
+  <footer>Units are millimetres. Annotation symbols are drawn at printed size and scaled by the commands; furniture is drawn at real size. Block contents are on layer 0.</footer>
+</main>
+
+<div class="toast" id="toast"></div>
+<div class="stopped" id="stopped"><div><h2>The app has stopped</h2><p class="hint">Run ACL-Library.exe again to reopen the block browser. You can close this tab.</p></div></div>
+
+<script>
+const TOKEN = {{.Token}};
+const $ = (id) => document.getElementById(id);
+let manifest = null, active = "all";
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 1800);
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const a = document.createElement("textarea"); a.value = text; document.body.append(a); a.select(); document.execCommand("copy"); a.remove(); }
+  toast("Copied: " + text);
+}
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-ACL-Token": TOKEN }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) k === "class" ? e.className = v : e.setAttribute(k, v);
+  for (const k of kids) e.append(k);
+  return e;
+}
+
+async function load() {
+  manifest = await (await fetch("/files/docs/previews/blocks/blocks.json")).json();
+  const svgs = await Promise.all(manifest.blocks.map(b => fetch("/files/" + b.svg).then(r => r.text())));
+  manifest.blocks.forEach((b, i) => b.svgText = svgs[i]);
+  const tabs = $("tabs");
+  const mk = (id, label) => {
+    const t = el("button", { class: "tab", "aria-pressed": String(id === active) }, label);
+    t.onclick = () => { active = id; [...tabs.children].forEach(c => c.setAttribute("aria-pressed", "false")); t.setAttribute("aria-pressed", "true"); render(); };
+    tabs.append(t);
+  };
+  mk("all", "All (" + manifest.blocks.length + ")");
+  for (const f of manifest.families) mk(f.id, f.name + " " + f.name_zh);
+  render();
+}
+
+function render() {
+  const q = $("search").value.trim().toLowerCase();
+  const root = $("families"); root.replaceChildren();
+  let shown = 0;
+  for (const f of manifest.families) {
+    if (active !== "all" && active !== f.id) continue;
+    const blocks = manifest.blocks.filter(b => b.family === f.id &&
+      (!q || (b.name + " " + b.description).toLowerCase().includes(q)));
+    if (!blocks.length) continue;
+    shown += blocks.length;
+    const grid = el("div", { class: "grid" });
+    for (const b of blocks) {
+      const pic = el("div", { class: "pic" }); pic.innerHTML = b.svgText;
+      const dxf = el("a", { class: "btn small primary", href: "/files/" + b.dxf + "?download" }, "Download DXF");
+      const nameBtn = el("button", { class: "small", title: "Copy the block name" }, "Copy name");
+      nameBtn.onclick = () => copy(b.name);
+      const size = b.size_mm[0] + " × " + b.size_mm[1] + " mm" + (f.id === "table-chair" ? "" : " printed");
+      grid.append(el("div", { class: "card" }, pic,
+        el("div", { class: "info" },
+          el("div", { class: "name" }, b.name),
+          el("div", { class: "desc" }, b.description.split(" Base point")[0], el("br"), size + (b.attributes ? " · has attributes" : "")),
+          el("div", { class: "actions" }, dxf, nameBtn))));
+    }
+    root.append(el("section", { class: "family" },
+      el("h3", {}, f.name + " " + f.name_zh),
+      el("div", { class: "meta" }, "Commands: " + f.commands.join(", ") + " · " + blocks.length + " blocks"),
+      grid));
+  }
+  if (!shown) root.append(el("p", { class: "empty" }, "No blocks match."));
+}
+
+$("search").oninput = () => manifest && render();
+$("extract").onclick = async () => {
+  const s = $("exStatus"); s.className = "status"; s.textContent = "Unpacking…";
+  try {
+    const r = await api("/api/extract", { folder: $("folder").value });
+    s.className = "status ok"; s.textContent = "Done: " + r.files + " files in " + r.folder;
+    $("lispPath").textContent = r.lisp; $("openFolder").disabled = false;
+  } catch (e) { s.className = "status err"; s.textContent = e.message; }
+};
+$("copyLisp").onclick = () => copy($("lispPath").textContent);
+$("openFolder").onclick = () => api("/api/open-folder").catch(e => toast(e.message));
+$("quit").onclick = async () => { try { await api("/api/quit"); } catch {} $("stopped").classList.add("on"); };
+(() => { const f = $("folder").value; if (f) $("lispPath").textContent = f.replace(/[\\/]+$/, "") + (f.includes("/") ? "/lisp/acl-library.lsp" : "\\lisp\\acl-library.lsp"); })();
+load().catch(e => { $("families").textContent = "Could not load the blocks: " + e.message; });
+</script>
+</body>
+</html>

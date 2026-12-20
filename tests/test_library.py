@@ -165,3 +165,22 @@ def test_lisp_has_every_fixed_block():
         if blk.name.startswith("ACL_TCHAIR_"):
             continue  # built on demand by TCHAIRS
         assert f"'(\"{blk.name}\" " in text
+
+
+# --------------------------------------------------------------------------
+# SVG previews (used by the portable app)
+# --------------------------------------------------------------------------
+def test_svg_previews_are_up_to_date():
+    import json
+
+    import block_svg
+
+    blocks = g.all_blocks()
+    by_name = {blk.name: blk for blk in blocks}
+    manifest = json.loads((block_svg.OUTDIR / "blocks.json").read_text(encoding="utf-8"))
+    assert [m["name"] for m in manifest["blocks"]] == [blk.name for blk in blocks]
+    for blk in blocks:
+        svg, _ = block_svg.block_svg(blk, by_name)
+        saved = (block_svg.OUTDIR / f"{blk.name}.svg").read_text(encoding="utf-8")
+        assert saved == svg, f"{blk.name}.svg is stale: run python scripts/block_svg.py"
+        assert (ROOT / f"blocks/{blk.family}/{blk.name}.dxf").exists()

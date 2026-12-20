@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4.976 -16.076 9.952 27.552" width="9.952mm" height="27.552mm">
+<title>ACL_NORTH_08</title>
+<style>polyline,polygon{fill:none;stroke:currentColor;stroke-width:1.4px;vector-effect:non-scaling-stroke;stroke-linejoin:round}.f{fill:currentColor;stroke:currentColor;stroke-width:0.6px;vector-effect:non-scaling-stroke;stroke-linejoin:round}text{fill:currentColor;stroke:none;font-family:Arial,sans-serif;text-anchor:middle;dominant-baseline:central}</style>
+<g>
+<polyline points="0,10 0,-10"/>
+<polygon class="f" points="-3,-3.5 0,-10 3,-3.5"/>
+<polyline points="-3.5,10 3.5,10"/>
+<text x="0" y="-13" font-size="3.2" transform="rotate(0 0 -13)">N</text>
+</g>
+</svg>

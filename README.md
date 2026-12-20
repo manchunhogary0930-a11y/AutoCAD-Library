@@ -19,6 +19,22 @@ Reusable AutoCAD blocks and AutoLISP tools. The first three families are:
 
 ![Block catalogue](docs/previews/catalogue.png)
 
+### Portable app (Windows, no install)
+
+`ACL-Library.exe` carries the whole library in one file. Double-click it and
+a block browser opens in your web browser: pictures of every block, a
+download button for each DXF, a **Download everything (.zip)** button, and
+**Unpack**, which writes the library into a folder (by default
+`ACL-Library` next to the exe) and shows the path to `APPLOAD`. A console
+window stays open while it runs; close it or press **Quit** to stop.
+
+`ACL-Library.exe -extract D:\CAD\ACL` unpacks without opening the browser.
+
+To build it: `portable/build.sh` (needs Go 1.22+) writes
+`portable/dist/ACL-Library.exe`; `portable/build.sh all` adds Windows ARM,
+Linux and macOS builds. The block pictures come from
+`python scripts/block_svg.py`.
+
 ### Quick start
 
 1. Download this repository (green **Code** button, **Download ZIP**) and

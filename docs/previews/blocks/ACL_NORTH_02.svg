@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8.296 -15.896 16.592 24.192" width="16.592mm" height="24.192mm">
+<title>ACL_NORTH_02</title>
+<style>polyline,polygon{fill:none;stroke:currentColor;stroke-width:1.4px;vector-effect:non-scaling-stroke;stroke-linejoin:round}.f{fill:currentColor;stroke:currentColor;stroke-width:0.6px;vector-effect:non-scaling-stroke;stroke-linejoin:round}text{fill:currentColor;stroke:none;font-family:Arial,sans-serif;text-anchor:middle;dominant-baseline:central}</style>
+<g>
+<polygon class="f" points="0,0 0,-10 -0.707,-0.707"/>
+<polygon points="0,0 0,-10 0.707,-0.707 0,0"/>
+<polygon class="f" points="0,0 -7,0 -0.707,0.707"/>
+<polygon points="0,0 -7,0 -0.707,-0.707 0,0"/>
+<polygon class="f" points="0,0 0,7 0.707,0.707"/>
+<polygon points="0,0 0,7 -0.707,0.707 0,0"/>
+<polygon class="f" points="0,0 7,0 0.707,-0.707"/>
+<polygon points="0,0 7,0 0.707,0.707 0,0"/>
+<polygon points="3.5,0 3.481,-0.366 3.424,-0.728 3.329,-1.082 3.197,-1.424 3.031,-1.75 2.832,-2.057 2.601,-2.342 2.342,-2.601 2.057,-2.832 1.75,-3.031 1.424,-3.197 1.082,-3.329 0.728,-3.424 0.366,-3.481 0,-3.5 -0.366,-3.481 -0.728,-3.424 -1.082,-3.329 -1.424,-3.197 -1.75,-3.031 -2.057,-2.832 -2.342,-2.601 -2.601,-2.342 -2.832,-2.057 -3.031,-1.75 -3.197,-1.424 -3.329,-1.082 -3.424,-0.728 -3.481,-0.366 -3.5,0 -3.481,0.366 -3.424,0.728 -3.329,1.082 -3.197,1.424 -3.031,1.75 -2.832,2.057 -2.601,2.342 -2.342,2.601 -2.057,2.832 -1.75,3.031 -1.424,3.197 -1.082,3.329 -0.728,3.424 -0.366,3.481 0,3.5 0.366,3.481 0.728,3.424 1.082,3.329 1.424,3.197 1.75,3.031 2.057,2.832 2.342,2.601 2.601,2.342 2.832,2.057 3.031,1.75 3.197,1.424 3.329,1.082 3.424,0.728 3.481,0.366 3.5,0"/>
+<text x="0" y="-13" font-size="3.2" transform="rotate(0 0 -13)">N</text>
+</g>
+</svg>

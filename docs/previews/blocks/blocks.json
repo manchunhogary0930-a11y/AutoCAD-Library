@@ -1,0 +1,260 @@
+{
+  "families": [
+    {
+      "id": "section-marker",
+      "name": "Section marker",
+      "name_zh": "剖面索號",
+      "commands": [
+        "SECMARK"
+      ]
+    },
+    {
+      "id": "table-chair",
+      "name": "Table and chairs",
+      "name_zh": "桌椅組",
+      "commands": [
+        "TCHAIRS",
+        "TCSIZE"
+      ]
+    },
+    {
+      "id": "north-arrow",
+      "name": "North arrow",
+      "name_zh": "指北針",
+      "commands": [
+        "NARROW",
+        "NSTYLE"
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "name": "ACL_SECMARK_HEAD_U",
+      "family": "section-marker",
+      "description": "Section marker head: circle with section no. and sheet no., view triangle above the cut line. Base point = circle centre, cut line runs along +X.",
+      "dxf": "blocks/section-marker/ACL_SECMARK_HEAD_U.dxf",
+      "svg": "docs/previews/blocks/ACL_SECMARK_HEAD_U.svg",
+      "size_mm": [
+        20.4,
+        16.2
+      ],
+      "attributes": true
+    },
+    {
+      "name": "ACL_SECMARK_HEAD_D",
+      "family": "section-marker",
+      "description": "Section marker head: circle with section no. and sheet no., view triangle below the cut line. Base point = circle centre, cut line runs along +X.",
+      "dxf": "blocks/section-marker/ACL_SECMARK_HEAD_D.dxf",
+      "svg": "docs/previews/blocks/ACL_SECMARK_HEAD_D.svg",
+      "size_mm": [
+        20.4,
+        16.2
+      ],
+      "attributes": true
+    },
+    {
+      "name": "ACL_SECMARK_TAIL_U",
+      "family": "section-marker",
+      "description": "Section marker tail flag at the far end of the cut line. Base point = end of cut line, line arrives from -X.",
+      "dxf": "blocks/section-marker/ACL_SECMARK_TAIL_U.dxf",
+      "svg": "docs/previews/blocks/ACL_SECMARK_TAIL_U.svg",
+      "size_mm": [
+        4.2,
+        8.4
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_SECMARK_TAIL_D",
+      "family": "section-marker",
+      "description": "Section marker tail flag at the far end of the cut line. Base point = end of cut line, line arrives from -X.",
+      "dxf": "blocks/section-marker/ACL_SECMARK_TAIL_D.dxf",
+      "svg": "docs/previews/blocks/ACL_SECMARK_TAIL_D.svg",
+      "size_mm": [
+        4.2,
+        8.4
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_CHAIR",
+      "family": "table-chair",
+      "description": "Chair 450x450, real size. Faces +Y; base point = middle of seat front.",
+      "dxf": "blocks/table-chair/ACL_CHAIR.dxf",
+      "svg": "docs/previews/blocks/ACL_CHAIR.svg",
+      "size_mm": [
+        450.0,
+        450.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_TCHAIR_800x800",
+      "family": "table-chair",
+      "description": "Table 800x800 with 4 chairs. Base point = table centre.",
+      "dxf": "blocks/table-chair/ACL_TCHAIR_800x800.dxf",
+      "svg": "docs/previews/blocks/ACL_TCHAIR_800x800.svg",
+      "size_mm": [
+        1800.0,
+        1800.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_TCHAIR_1200x800",
+      "family": "table-chair",
+      "description": "Table 1200x800 with 6 chairs. Base point = table centre.",
+      "dxf": "blocks/table-chair/ACL_TCHAIR_1200x800.dxf",
+      "svg": "docs/previews/blocks/ACL_TCHAIR_1200x800.svg",
+      "size_mm": [
+        2200.0,
+        1800.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_TCHAIR_1800x900",
+      "family": "table-chair",
+      "description": "Table 1800x900 with 8 chairs. Base point = table centre.",
+      "dxf": "blocks/table-chair/ACL_TCHAIR_1800x900.dxf",
+      "svg": "docs/previews/blocks/ACL_TCHAIR_1800x900.svg",
+      "size_mm": [
+        2800.0,
+        1900.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_TCHAIR_2400x1000",
+      "family": "table-chair",
+      "description": "Table 2400x1000 with 10 chairs. Base point = table centre.",
+      "dxf": "blocks/table-chair/ACL_TCHAIR_2400x1000.dxf",
+      "svg": "docs/previews/blocks/ACL_TCHAIR_2400x1000.svg",
+      "size_mm": [
+        3400.0,
+        2000.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_TCHAIR_3000x1200",
+      "family": "table-chair",
+      "description": "Table 3000x1200 with 14 chairs. Base point = table centre.",
+      "dxf": "blocks/table-chair/ACL_TCHAIR_3000x1200.dxf",
+      "svg": "docs/previews/blocks/ACL_TCHAIR_3000x1200.svg",
+      "size_mm": [
+        4000.0,
+        2200.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_01",
+      "family": "north-arrow",
+      "description": "North arrow style 1: Compass rose, 8 points, ring and N. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_01.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_01.svg",
+      "size_mm": [
+        19.0,
+        23.6
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_02",
+      "family": "north-arrow",
+      "description": "North arrow style 2: Slim 4-point star with N. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_02.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_02.svg",
+      "size_mm": [
+        14.0,
+        21.6
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_03",
+      "family": "north-arrow",
+      "description": "North arrow style 3: Circle with solid triangle on top, N inside. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_03.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_03.svg",
+      "size_mm": [
+        20.0,
+        20.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_04",
+      "family": "north-arrow",
+      "description": "North arrow style 4: Bold arrow inside a circle, N under the head. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_04.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_04.svg",
+      "size_mm": [
+        20.0,
+        20.0
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_05",
+      "family": "north-arrow",
+      "description": "North arrow style 5: Classic half-filled arrow in a circle. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_05.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_05.svg",
+      "size_mm": [
+        20.0,
+        24.6
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_06",
+      "family": "north-arrow",
+      "description": "North arrow style 6: Triangle outline with N inside. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_06.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_06.svg",
+      "size_mm": [
+        18.0,
+        16.5
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_07",
+      "family": "north-arrow",
+      "description": "North arrow style 7: Double circle, needle and N on top. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_07.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_07.svg",
+      "size_mm": [
+        20.0,
+        24.6
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_08",
+      "family": "north-arrow",
+      "description": "North arrow style 8: Plain arrow, no circle, N above. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_08.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_08.svg",
+      "size_mm": [
+        7.0,
+        24.6
+      ],
+      "attributes": false
+    },
+    {
+      "name": "ACL_NORTH_09",
+      "family": "north-arrow",
+      "description": "North arrow style 9: Chevron in a circle with N. Base point = centre; north = +Y at rotation 0.",
+      "dxf": "blocks/north-arrow/ACL_NORTH_09.dxf",
+      "svg": "docs/previews/blocks/ACL_NORTH_09.svg",
+      "size_mm": [
+        20.0,
+        20.0
+      ],
+      "attributes": false
+    }
+  ]
+}
