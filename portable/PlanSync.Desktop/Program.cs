@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -21,7 +23,14 @@ namespace PlanSync.Desktop
         [STAThread]
         private static int Main(string[] args)
         {
+#if NETFRAMEWORK
+            // PlanSync Lite: .NET Framework 4.8, which comes with Windows. WebView2 is packed inside the exe.
+            LiteBootstrap.Install();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+#else
             ApplicationConfiguration.Initialize();
+#endif
 
             AppHostOptions options;
             try { options = ParseArgs(args); }
@@ -39,9 +48,13 @@ namespace PlanSync.Desktop
                 return 0;
             }
 
-            Application.Run(new MainForm(options));
+            RunApp(options);
             return 0;
         }
+
+        // Kept out of Main so WebView2 types load only after the Lite build's resolver is in place.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RunApp(AppHostOptions options) => Application.Run(new MainForm(options));
 
         private static AppHostOptions ParseArgs(string[] args)
         {
@@ -71,7 +84,8 @@ namespace PlanSync.Desktop
         private static void BringOtherInstanceForward()
         {
             using var me = Process.GetCurrentProcess();
-            foreach (var p in Process.GetProcessesByName(me.ProcessName))
+            // PlanSync.exe and PlanSync-Lite.exe share the one-window rule.
+            foreach (var p in Process.GetProcesses().Where(x => x.ProcessName.StartsWith("PlanSync", StringComparison.OrdinalIgnoreCase)))
             {
                 using (p)
                 {

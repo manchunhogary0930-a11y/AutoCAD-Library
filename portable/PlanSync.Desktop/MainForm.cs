@@ -42,6 +42,9 @@ namespace PlanSync.Desktop
             _options = options;
             Text = AppName;
             Icon = LoadIcon();
+#if NETFRAMEWORK
+            Font = SystemFonts.MessageBoxFont; // the .NET 8 build sets Segoe UI 9 for the whole app
+#endif
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1440, 900);
@@ -94,6 +97,9 @@ namespace PlanSync.Desktop
             try
             {
                 // The page's own settings (Revit token, saved views) live here, not next to the exe.
+#if NETFRAMEWORK
+                CoreWebView2Environment.SetLoaderDllFolderPath(LiteBootstrap.ExtractLoader());
+#endif
                 var env = await CoreWebView2Environment.CreateAsync(null, AppData("WebView2"));
                 await _web.EnsureCoreWebView2Async(env);
             }

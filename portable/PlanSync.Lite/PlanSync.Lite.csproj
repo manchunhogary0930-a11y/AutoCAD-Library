@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    PlanSync Lite: the same desktop app as PlanSync.Desktop, built for .NET Framework 4.8, which every
+    Windows 10 and 11 PC already has. Everything (app, Revit bridge, web page, WebView2) is in one small exe.
+      dotnet build PlanSync.Lite -c Release      ->  bin/Release/net48/PlanSync-Lite.exe
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>PlanSync-Lite</AssemblyName>
+    <RootNamespace>PlanSync.Desktop</RootNamespace>
+    <Description>PlanSync drawings and model workspace (Lite)</Description>
+    <ApplicationIcon>..\PlanSync.Desktop\plansync.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- The exe must run on its own; no .exe.config next to it. -->
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" />
+
+    <!-- One assembly: the desktop app, the host and the Revit bridge are compiled in. -->
+    <Compile Include="..\PlanSync.Desktop\*.cs" LinkBase="Desktop" />
+    <Compile Include="..\PlanSync.Host\*.cs" LinkBase="Host" />
+    <Compile Include="..\..\revit-addin\src\PlanSync.Bridge.Core\**\*.cs"
+             Exclude="..\..\revit-addin\src\PlanSync.Bridge.Core\obj\**;..\..\revit-addin\src\PlanSync.Bridge.Core\bin\**"
+             LinkBase="Core" />
+
+    <EmbeddedResource Include="..\..\prototype\index.html" LogicalName="PlanSync.index.html" />
+    <EmbeddedResource Include="..\PlanSync.Desktop\plansync.ico" LogicalName="PlanSync.icon.ico" />
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Core.dll" LogicalName="lib.Microsoft.Web.WebView2.Core.dll" />
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.WinForms.dll" LogicalName="lib.Microsoft.Web.WebView2.WinForms.dll" />
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll" LogicalName="native.x64.WebView2Loader.dll" />
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x86\native\WebView2Loader.dll" LogicalName="native.x86.WebView2Loader.dll" />
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-arm64\native\WebView2Loader.dll" LogicalName="native.arm64.WebView2Loader.dll" />
+  </ItemGroup>
+
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

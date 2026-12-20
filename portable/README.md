@@ -2,7 +2,14 @@
 
 **PlanSync.exe** is a Windows desktop app: its own window, taskbar icon, menu bar and status bar. It isn't a browser tab, and it doesn't open a console. Copy the one file anywhere and double-click it. There's no installer, and it needs no .NET, no Revit and no internet.
 
-Download: [`dist/PlanSync.exe`](dist/PlanSync.exe) (about 67 MB, Windows 10 or 11, 64-bit).
+## Downloads
+
+| File | Size | Needs | Pick it when |
+|---|---|---|---|
+| [`dist/PlanSync-Lite.exe`](dist/PlanSync-Lite.exe) | **1.5 MB** | .NET Framework 4.8, which comes with Windows 10 (since 2019 updates) and Windows 11 | Most PCs: small to download and email |
+| [`dist/PlanSync.exe`](dist/PlanSync.exe) | 67 MB | Nothing; it carries its own .NET 8 | Older or locked-down PCs where .NET Framework 4.8 is missing |
+
+Both are the same app, with the same window, menus and demo Revit. Both need the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 already have. Only one runs at a time: starting the other brings the open window forward.
 
 ## Using it
 
@@ -40,7 +47,7 @@ Everything goes in `%LOCALAPPDATA%\PlanSync`:
 - `WebView2\`: the page's own storage, such as the Revit token and saved views
 - `window.txt`: window size and position
 
-At start-up, .NET unpacks the WebView2 loader DLL to `%TEMP%\.net\PlanSync\`. To remove the app completely, delete the exe and those two folders.
+The full version unpacks .NET's native parts to `%TEMP%\.net\PlanSync\` at start-up. The Lite version writes WebView2's 160 KB loader DLL once to `%LOCALAPPDATA%\PlanSync\lite\`. To remove the app completely, delete the exe and those folders.
 
 ## Design notes for review
 
@@ -55,7 +62,8 @@ Electron was the alternative. It would bundle its own browser (about 150 MB) and
 
 | Project | What it is |
 |---|---|
-| [`PlanSync.Desktop`](PlanSync.Desktop) | The Windows app: window, menus, status bar, activity log, single instance, window position. Output: `PlanSync.exe`. |
+| [`PlanSync.Desktop`](PlanSync.Desktop) | The Windows app: window, menus, status bar, activity log, single instance, window position. Output: `PlanSync.exe` (.NET 8, self-contained). |
+| [`PlanSync.Lite`](PlanSync.Lite) | The same source files built for .NET Framework 4.8 into one assembly. WebView2's libraries are packed inside and load from memory. Output: `PlanSync-Lite.exe`. |
 | [`PlanSync.Host`](PlanSync.Host) | Shared engine: serves the embedded page on `127.0.0.1` and runs the demo Revit on the bridge port, or steps aside for the real add-in |
 | [`PlanSync.Server`](PlanSync.Server) | The same engine without a window, for macOS, Linux and automated tests (`plansync-server`). It opens the default browser. |
 | [`revit-addin/src/PlanSync.Bridge.Core`](../revit-addin/src/PlanSync.Bridge.Core) | The Revit bridge (WebSocket server, pairing, protocol), the same code the Revit add-in uses |
@@ -70,7 +78,7 @@ Electron was the alternative. It would bundle its own browser (about 150 MB) and
 
 **Known limits.**
 - **Unsigned:** the exe isn't code-signed, so Windows SmartScreen says "Windows protected your PC". Choose *More info → Run anyway*. Signing needs a code-signing certificate.
-- **Size:** about 67 MB, because WinForms can't be trimmed and the .NET runtime is bundled so nothing needs installing. A version that requires the .NET 8 Desktop Runtime to be installed would be about 1 MB.
+- **Size:** the full exe is about 67 MB, because WinForms can't be trimmed and it bundles the .NET 8 runtime. The Lite exe avoids that by using the .NET Framework 4.8 that is part of Windows. On a monitor with a different scale from the main one, the Lite window may look slightly soft (system DPI awareness).
 - **No WebView2 Runtime:** on PCs without it (rare: some Windows 10 LTSC or locked-down builds), the app offers Microsoft's download page or opens the app in the browser instead.
 - **Fonts:** the page asks Google Fonts for its typefaces. Offline, it falls back to system fonts.
 - **Sample data only:** the building is the prototype's built-in sample.
@@ -84,6 +92,14 @@ cd portable
 dotnet publish PlanSync.Desktop -c Release -r win-x64 -o dist
 ```
 
+The Lite exe (needs nothing beside it):
+
+```bash
+dotnet build PlanSync.Lite -c Release
+```
+
+It appears as `PlanSync.Lite/bin/Release/net48/PlanSync-Lite.exe`. The WebView2 DLLs next to it in that folder are only build leftovers; they're already inside the exe.
+
 The headless engine, for any OS:
 
 ```bash
@@ -92,4 +108,4 @@ dotnet publish PlanSync.Server -c Release -r linux-x64 -o out
 
 The page is embedded at build time, so rebuild after changing `prototype/index.html`.
 
-The GitHub workflow [`plansync-desktop.yml`](../.github/workflows/plansync-desktop.yml) runs on a Windows machine. It runs the bridge tests, builds `PlanSync.exe`, starts it, and checks that the window loads the app. The built exe is attached to each run.
+The GitHub workflow [`plansync-desktop.yml`](../.github/workflows/plansync-desktop.yml) runs on a Windows machine. It runs the bridge tests and builds both exes. It then starts each one, Lite from a folder where it sits alone, and checks that its window loads the app. Both exes are attached to each run.

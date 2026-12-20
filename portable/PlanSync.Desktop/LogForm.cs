@@ -23,6 +23,9 @@ namespace PlanSync.Desktop
         {
             Text = "活動紀錄 Activity log - PlanSync";
             if (icon != null) Icon = icon;
+#if NETFRAMEWORK
+            Font = SystemFonts.MessageBoxFont;
+#endif
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.Manual;
             Size = new Size(760, 420);
