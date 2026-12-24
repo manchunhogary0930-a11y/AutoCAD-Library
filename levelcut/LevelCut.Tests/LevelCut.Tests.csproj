@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests of everything behind the window, plus "serve": the app's page and calls on 127.0.0.1 for UI tests without Windows.
+         dotnet build LevelCut.Tests -c Release
+         [mono] LevelCut.Tests.exe [filter]  |  LevelCut.Tests.exe serve 5055 [output folder] -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>LevelCut.Tests</RootNamespace>
+    <DebugType>portable</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ACadSharp" Version="3.8.67" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Web.Extensions" />
+    <Compile Include="..\LevelCut\Core\*.cs" LinkBase="Core" />
+    <EmbeddedResource Include="fixtures\*.dxf" LogicalName="fixture.%(Filename)" />
+    <EmbeddedResource Include="..\LevelCut\web\sample.dxf" LogicalName="LevelCut.sample.dxf" />
+  </ItemGroup>
+</Project>

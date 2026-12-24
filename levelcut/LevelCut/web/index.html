@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'">
+<title>LevelCut</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eceff4,#0c0f16);--panel:light-dark(#fff,#151a24);--soft:light-dark(#f4f6fa,#1c2230);--ink:light-dark(#141925,#e6eaf3);
+--mute:light-dark(#586174,#98a2b8);--line:light-dark(#d7dce6,#2a3243);--acc:light-dark(#1d4ed8,#7ea2ff);--accInk:light-dark(#fff,#0c0f16);--warn:light-dark(#8a5200,#f0b247);--sel:light-dark(#e2eaff,#223056)}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.4 "Segoe UI","Microsoft JhengHei",system-ui,sans-serif;display:grid;grid-template:auto minmax(0,1fr)/280px minmax(0,1fr) 300px;gap:1px;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button,select,input[type=text],input[type=number],input[type=search]{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 9px;min-height:30px}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--acc)}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.pri{background:var(--acc);color:var(--accInk);border-color:var(--acc);font-weight:600}
+h2{font-size:13px;margin:0;font-weight:600}
+small{color:var(--mute);font-size:12px}
+header{grid-column:1/-1;background:var(--panel);display:flex;align-items:center;gap:8px;padding:8px 12px}
+header b{font-size:16px;margin-right:4px}
+#file{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+aside{background:var(--panel);overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.row{display:flex;align-items:center;gap:6px}.row>.g{flex:1}
+label.f{display:grid;grid-template-columns:104px minmax(0,1fr);align-items:center;gap:6px}
+label.f>input,label.f>select{width:100%}
+label.c{display:flex;align-items:center;gap:7px;min-height:24px}
+input[type=checkbox]{accent-color:var(--acc);width:15px;height:15px;margin:0;flex:none}
+hr{border:0;border-top:1px solid var(--line);margin:2px 0;width:100%}
+#layers{flex:1;overflow:auto;margin:0 -12px;min-height:120px}
+.ly{border-bottom:1px solid var(--line)}
+.ly>div:first-child{display:grid;grid-template-columns:15px minmax(0,1fr) auto;gap:8px;align-items:center;padding:0 12px}
+.ly .nm{border:0;background:none;text-align:left;padding:7px 0;border-radius:0;display:block;min-height:40px;width:100%}
+.ly .nm span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ly.off .nm{opacity:.5}.ly.open{background:var(--soft)}
+.ly .lv{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.ly .ed{padding:2px 12px 12px;display:grid;gap:7px}
+main{display:grid;grid-template-rows:minmax(0,1fr) 6px minmax(120px,var(--sh,38%));background:var(--line)}
+#plan{position:relative;background:#10141f;overflow:hidden}
+#plan canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#tools{position:absolute;left:10px;top:10px;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 20px)}
+#tools button,#tools select{box-shadow:0 1px 4px #0006}
+#tools button[aria-pressed=true]{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
+#hint{position:absolute;left:50%;top:52px;transform:translateX(-50%);background:#000c;color:#fff;padding:6px 12px;border-radius:6px;pointer-events:none;max-width:90%}
+#pos{position:absolute;right:10px;bottom:8px;color:#c6cede;font-variant-numeric:tabular-nums;pointer-events:none;text-shadow:0 0 3px #10141f,0 0 3px #10141f}
+#legend{position:absolute;left:10px;bottom:8px;color:#c6cede;pointer-events:none;display:grid;grid-template-columns:auto 130px auto;gap:6px;align-items:center;font-variant-numeric:tabular-nums}
+#ramp{height:8px;border-radius:2px}
+#legend .no{grid-column:1/-1;display:flex;gap:6px;align-items:center}#legend .no i{width:18px;border-top:2px solid #6b7488}
+#split{cursor:row-resize;background:var(--line)}
+#sec{background:var(--panel);display:flex;flex-direction:column}
+#bar{display:flex;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#tabs{display:flex;gap:4px;flex-wrap:wrap}#tabs button[aria-selected=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+#read{flex:1;text-align:right;font-variant-numeric:tabular-nums;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#prof{flex:1;position:relative;background:#fff;min-height:0;overflow:hidden}
+#prof svg{position:absolute;inset:0;width:100%;height:100%}
+#cur{position:absolute;top:0;bottom:0;border-left:1px dashed #b42318;pointer-events:none}
+.empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:10px;padding:20px;color:#4a5366}
+.warn{color:var(--warn);font-size:12px;padding:5px 10px;border-bottom:1px solid var(--line)}
+#start{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;color:#e6eaf3;text-align:center;padding:20px}
+#start h1{font-size:24px;margin:0;font-weight:600}#start p{margin:0;max-width:46ch;color:#aab4c8}
+#start .row button{min-height:38px;padding:8px 18px}#start button:not(.pri){background:#1c2230;color:#e6eaf3;border-color:#3a455c}
+body.drop #plan{outline:3px dashed #7ea2ff;outline-offset:-8px}
+dl{display:grid;grid-template-columns:84px minmax(0,1fr);gap:3px 8px;margin:0}dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
+.big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.fm{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.fm button[aria-pressed=true]{background:var(--sel);border-color:var(--acc);font-weight:600}
+#fits.bad{color:var(--warn)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 14px;border-radius:8px;display:flex;gap:12px;align-items:center;max-width:min(680px,92vw);z-index:9;box-shadow:0 4px 18px #0005}
+#toast button{background:none;color:inherit;border-color:currentColor}
+#busy{position:fixed;inset:0;display:grid;place-items:center;background:#0008;color:#fff;font-size:16px;z-index:8}
+dialog{border:0;border-radius:10px;background:var(--panel);color:var(--ink);padding:14px;max-width:94vw;max-height:94vh}dialog::backdrop{background:#000a}
+#sheet svg{display:block;width:min(88vw,1200px);height:auto;max-height:78vh;border:1px solid var(--line)}
+dialog form{display:grid;gap:10px;width:320px}
+ul{margin:0;padding-left:18px}
+</style>
+</head>
+<body>
+<header>
+  <b>LevelCut</b><button id="open" class="pri" data-t>Open DWG / DXF</button>
+  <span id="file"></span>
+  <button id="notes" hidden></button>
+  <label class="row"><span data-t>Drawing unit</span><select id="unit" disabled><option value="0.001">mm</option><option value="0.01">cm</option><option value="1">m</option><option value="0.0254">inch</option><option value="0.3048">ft</option></select></label>
+  <button id="lang" title="Language 語言">繁</button>
+</header>
+<aside id="left" aria-label="Layers">
+  <div class="row"><h2 class="g" data-t>Layers and levels</h2><button id="allOn" data-t>Show all</button><button id="allOff" data-t>Hide all</button></div>
+  <input id="q" type="search" data-p="Find a layer" aria-label="Find a layer">
+  <div id="layers"></div>
+  <small data-t>Hidden layers are not cut. Click a layer to change how it is used.</small>
+</aside>
+<main>
+  <div id="plan">
+    <canvas id="cv" aria-label="Plan" tabindex="0"></canvas>
+    <div id="tools" hidden>
+      <button data-tool="select" aria-pressed="true" data-t title="S">Select</button>
+      <button data-tool="cut" aria-pressed="false" data-t title="C">Cut section</button>
+      <button data-tool="number" aria-pressed="false" data-t title="N">Number contours</button>
+      <button id="fit" data-t title="F">Zoom to fit</button>
+      <select id="colour" aria-label="Colour by"><option value="level" data-t>Colour by level</option><option value="cad" data-t>Drawing colours</option></select>
+    </div>
+    <div id="hint" hidden></div>
+    <div id="legend" hidden><span id="lo"></span><div id="ramp"></div><span id="hi"></span><div class="no"><i></i><span data-t>No level</span></div></div>
+    <div id="pos"></div>
+    <div id="start"><h1 data-t>Cut a section from a drawing</h1><p data-t>Open or drop a DWG or DXF plan. LevelCut finds the level of each line, area and hatch, then you draw a line to cut a section.</p>
+      <div class="row"><button class="pri" id="open2" data-t>Open DWG / DXF</button><button id="sample" data-t>Try the sample site</button></div></div>
+  </div>
+  <div id="split" role="separator" aria-orientation="horizontal" title="Drag to resize"></div>
+  <section id="sec">
+    <div id="bar"><div id="tabs" role="tablist"></div><button id="flip" data-t hidden>Reverse</button><button id="del" data-t hidden>Delete</button><span id="read"></span></div>
+    <div id="warn" class="warn" hidden></div>
+    <div id="prof"><div class="empty" id="none"><span data-t>No section yet. Choose “Cut section” and click two points on the plan.</span></div><div id="cur" hidden></div></div>
+  </section>
+</main>
+<aside id="right">
+  <h2 data-t>Selected object</h2>
+  <div id="info"><small data-t>Click a line, area or hatch to see its level. Shift-click adds more.</small></div>
+  <div class="row"><button id="nextLow" class="g" disabled></button><button id="nextNone" class="g" disabled></button></div>
+  <hr>
+  <h2 data-t>Output</h2>
+  <label class="f"><span data-t>Title</span><input id="oTitle" type="text" maxlength="80"></label>
+  <label class="f"><span data-t>Scale</span><span class="row"><span>1:</span><input id="oScale" type="number" min="1" step="any" list="scales" class="g"><button id="oFit" data-t title="Largest usual scale that fits the paper">Fit</button></span></label>
+  <datalist id="scales"></datalist>
+  <label class="f"><span data-t>Vertical</span><select id="oEx"><option value="1" data-t>True (no stretch)</option><option>2</option><option>5</option><option>10</option></select></label>
+  <label class="f"><span data-t>Paper</span><select id="oPaper"><option>A4</option><option>A3</option><option>A2</option><option>A1</option><option>A0</option><option value="fit" data-t>Fit paper to section</option></select></label>
+  <label class="f"><span data-t>Direction</span><select id="oLand"><option value="1" data-t>Landscape</option><option value="0" data-t>Portrait</option></select></label>
+  <small id="fits" role="status"></small>
+  <div class="fm" id="fm"></div>
+  <label class="f" id="wDpi" hidden><span data-t>Resolution</span><select id="oDpi"><option value="150">150 dpi</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></label>
+  <label class="f" id="wMm" hidden><span data-t>CAD unit</span><select id="oMm"><option value="0">m</option><option value="1">mm</option></select></label>
+  <div class="row"><button id="preview" class="g" data-t disabled>Preview sheet</button><button id="export" class="pri g" data-t disabled>Export</button></div>
+  <details><summary data-t>More options</summary><div style="display:grid;gap:7px;padding-top:8px">
+    <label class="f"><span data-t>Datum name</span><input id="oDatum" type="text" maxlength="12"></label>
+    <label class="f"><span data-t>Bottom level (m)</span><input id="oBase" type="number" step="any" data-p="Automatic"></label>
+    <label class="f"><span data-t>Dash gaps over (m)</span><input id="oGap" type="number" min="0" step="any" data-p="Automatic"></label>
+    <label class="c"><input type="checkbox" id="oSurface"><span data-t>Shape ground from nearby levels too</span></label>
+    <label class="c"><input type="checkbox" id="oTable"><span data-t>Chainage and level table</span></label>
+    <label class="c"><input type="checkbox" id="oGrid"><span data-t>Level grid lines</span></label>
+    <label class="c"><input type="checkbox" id="oFill"><span data-t>Fill below ground</span></label>
+    <label class="c"><input type="checkbox" id="oMarks"><span data-t>Show lines crossed that have no level</span></label>
+    <button id="csv" data-t disabled>Export all levels (CSV)</button>
+    <button id="reset" data-t disabled>Clear my level changes</button></div></details>
+</aside>
+<dialog id="sheet"><div class="row" style="margin-bottom:10px"><h2 class="g" data-t>Sheet preview</h2><button data-close data-t>Close</button></div><div id="sheetBody"></div></dialog>
+<dialog id="num"><form method="dialog"><h2 data-t>Number contours</h2><span data-t>Your line gives each contour it crosses, in order, the next level.</span>
+  <label class="f"><span data-t>First level (m)</span><input id="nStart" type="number" step="any" required></label>
+  <label class="f"><span data-t>Step (m)</span><input id="nStep" type="number" step="any" value="1" required></label>
+  <div class="row"><button type="button" class="g" data-close data-t>Cancel</button><button class="pri g" value="ok" data-t>Set levels</button></div></form></dialog>
+<dialog id="warnd"><div style="display:grid;gap:10px;max-width:560px"><h2 data-t>About this drawing</h2><ul id="warnl"></ul><button data-close data-t>Close</button></div></dialog>
+<div id="toast" role="status" hidden><span></span><button hidden></button></div>
+<div id="busy" hidden></div>
+<script>
+'use strict';
+const $=i=>document.getElementById(i),ZH={
+'Open DWG / DXF':'開啟 DWG / DXF','Drawing unit':'圖面單位','Layers and levels':'圖層與標高','Show all':'全部顯示','Hide all':'全部隱藏','Find a layer':'搜尋圖層','Hidden layers are not cut. Click a layer to change how it is used.':'隱藏的圖層不會被剖切。按圖層可更改用途。',
+'Select':'選取','Cut section':'剖切','Number contours':'等高線編號','Zoom to fit':'全圖','Colour by level':'按標高上色','Drawing colours':'原圖顏色','No level':'無標高','Cut a section from a drawing':'由圖則剖切剖面',
+'Open or drop a DWG or DXF plan. LevelCut finds the level of each line, area and hatch, then you draw a line to cut a section.':'開啟或拖入 DWG 或 DXF 平面圖。LevelCut 會找出每條線、範圍及填充的標高，然後畫一條線即可剖切。','Try the sample site':'試用示範地盤',
+'Reverse':'反向','Delete':'刪除','No section yet. Choose “Cut section” and click two points on the plan.':'未有剖面。選「剖切」，然後在平面圖上按兩點。','Selected object':'已選物件','Click a line, area or hatch to see its level. Shift-click adds more.':'按線、範圍或填充查看標高。按住 Shift 可多選。',
+'Output':'輸出','Title':'標題','Scale':'比例','Fit':'配合','Vertical':'垂直放大','True (no stretch)':'真實比例','Paper':'紙張','Fit paper to section':'紙張配合剖面','Direction':'方向','Landscape':'橫向','Portrait':'直向','Resolution':'解像度','CAD unit':'CAD 單位','Preview sheet':'預覽圖紙','Export':'輸出','More options':'更多選項',
+'Datum name':'基準名稱','Bottom level (m)':'底部標高 (m)','Dash gaps over (m)':'虛線間距大於 (m)','Automatic':'自動','Shape ground from nearby levels too':'同時用附近標高推算地面','Chainage and level table':'里程及標高表','Level grid lines':'標高格線','Fill below ground':'地面以下填色','Show lines crossed that have no level':'顯示無標高的相交線',
+'Export all levels (CSV)':'輸出所有標高 (CSV)','Clear my level changes':'清除我的標高更改','Sheet preview':'圖紙預覽','Close':'關閉','Your line gives each contour it crosses, in order, the next level.':'線所經過的等高線會依次獲得下一個標高。','First level (m)':'首個標高 (m)','Step (m)':'間距 (m)','Cancel':'取消','Set levels':'設定標高','About this drawing':'關於此圖',
+'Auto':'自動','Ground':'地面','Slab or area':'樓板或範圍','Position only':'只顯示位置','Ignore':'忽略','Use as':'用途','Layer level (m)':'圖層標高 (m)','As found':'按辨識結果','Depth below (m)':'向下厚度 (m)','no level':'無標高','found':'已辨識','varies':'不等',
+'Z value':'Z 值','label on the line':'線上標註','text inside':'範圍內文字','layer name':'圖層名稱','joined line':'相連線段','matching outline':'相同外形','spot level':'高程點','set for the layer':'圖層設定','set by you':'自行設定','high':'高','medium':'中','low':'低',
+'Level':'標高','Found from':'來源','Certainty':'可信度','Layer':'圖層','Object':'物件','Cut as':'剖切為','This segment':'此線段','Set level (m)':'設定標高 (m)','Set':'設定','Use found level':'還原辨識標高','No level found':'找不到標高','objects selected':'個物件已選','Uncertain':'不確定','Without level':'無標高',
+'Click the start of the section.':'按剖面起點。','Click the end. Hold Shift for a straight line, Esc to cancel.':'按終點。按住 Shift 可畫正交線，Esc 取消。','Click below the first contour.':'在首條等高線外按一下。','Click past the last contour.':'在最後一條等高線外按一下。',
+'Fits':'可放入','Does not fit':'放不下','Opening…':'開啟中…','Exporting…':'輸出中…','Saved':'已儲存','Show in folder':'在資料夾顯示','Length':'長度','Chainage':'里程','ground':'地面','notes':'項備註','Drag the middle of a line to bend it.':'拖動線的中點可加彎。','contours numbered up to':'條等高線已編號至'},
+SRC=['','Z value','label on the line','text inside','layer name','joined line','matching outline','spot level','set for the layer','set by you'],ROLE=['Auto','Ground','Slab or area','Position only','Ignore'],CONF=['','low','medium','high'];
+let lang='en',D=null,L=null,items=[],V={x:0,y:0,k:1},tool='select',sel=[],pick=null,draft=null,mouse=null,secs=[],act=-1,sec=null,hoverS=null,openLayer=-1,range=[0,1],fmt='pdf';
+const t=s=>lang==='zh'&&ZH[s]||s,cv=$('cv'),cx=cv.getContext('2d'),RAMP=['#5b8cff','#37c8d6','#5fd18a','#e8d44d','#ff9c3f','#ff5f56'],NONE='#6b7488';
+const lv=v=>(Math.abs(v)<.0005?'':v>0?'+':'\u2212')+Math.abs(v).toLocaleString('en',{minimumFractionDigits:2,maximumFractionDigits:3,useGrouping:false});
+const el=(n,a={},...c)=>{const e=document.createElement(n);for(const k in a)k.startsWith('on')?e.addEventListener(k.slice(2),a[k]):k in e&&k!=='list'?e[k]=a[k]:e.setAttribute(k,a[k]);e.append(...c.filter(x=>x!=null));return e};
+
+/* ---- calls ---- */
+async function api(p,b,raw){
+  const r=await fetch('/api/'+p,{method:'POST',body:raw||(b?JSON.stringify(D?{hash:D.hash,...b}:b):'{}')});
+  const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');return j}
+let tt;function toast(m,btn,fn){const e=$('toast');e.firstChild.textContent=m;const b=e.lastChild;b.hidden=!btn;b.textContent=btn||'';b.onclick=fn||null;e.hidden=false;clearTimeout(tt);tt=setTimeout(()=>e.hidden=true,btn?9000:6000)}
+const guard=f=>async(...a)=>{try{return await f(...a)}catch(e){toast(e.message)}};
+async function busy(m,f){$('busy').textContent=t(m);$('busy').hidden=false;await new Promise(r=>setTimeout(r,30));try{return await f()}finally{$('busy').hidden=true}}
+
+/* ---- open ---- */
+const load=(p,b,raw)=>busy('Opening…',async()=>{const s=await api(p,b,raw);if(s.items)take(s)});
+function take(s){
+  D=s;sel=[];pick=null;draft=null;secs=[];act=-1;sec=null;openLayer=-1;
+  items=s.items.map(a=>{let x0=1e300,y0=1e300,x1=-1e300,y1=-1e300;for(const r of a[4])for(let i=0;i<r.length;i+=2){if(r[i]<x0)x0=r[i];if(r[i]>x1)x1=r[i];if(r[i+1]<y0)y0=r[i+1];if(r[i+1]>y1)y1=r[i+1]}
+    return{k:a[0],l:a[1],c:a[2],solid:a[3],r:a[4],t:a[5],h:a[6],a:a[7],w:a[8],x0,y0,x1,y1}});
+  D.items=null;levels(s.levels);
+  const p=s.state;if(p){secs=(p.secs||[]).filter(x=>Array.isArray(x.pts)&&x.pts.length>3);act=secs.length?Math.min(p.act||0,secs.length-1):-1;if(p.out)setOut(p.out);if(p.colour)$('colour').value=p.colour}
+  $('toast').hidden=$('start').hidden=true;$('tools').hidden=false;$('unit').disabled=$('csv').disabled=$('reset').disabled=false;
+  document.title=s.name+' - LevelCut';head();setTool('select');zoomFit();info();tabs();cut()}
+function head(){if(!D)return;$('file').textContent=D.name+(D.version?'  ('+D.version+')':'');const n=$('notes');n.hidden=!D.warnings.length;n.textContent=D.warnings.length+' '+t('notes')}
+function levels(l){
+  L=l;const u=$('unit');if(![...u.options].some(o=>+o.value===l.unit))u.append(new Option(l.unit+' m',l.unit));u.value=String(l.unit);u.title=l.unitSource;
+  l.items.forEach((v,i)=>{items[i].v=Array.isArray(v)?v:null;items[i].never=v===1});
+  const a=[];for(const i of items)if(i.v&&l.layers[i.l].visible)a.push(i.v[0],i.v[1]);a.sort((x,y)=>x-y);
+  range=a.length?[a[Math.floor(a.length*.01)],a[Math.ceil(a.length*.99)-1]]:[0,1];if(range[1]-range[0]<1e-6)range[1]=range[0]+1;
+  $('lo').textContent=lv(range[0]);$('hi').textContent=lv(range[1]);layerList();counts();draw()}
+const review=n=>items.reduce((a,i,x)=>{if(L.layers[i.l].visible&&!i.never&&(n?i.v&&i.v[3]===1:!i.v&&(i.k===1||i.k===2||i.k===0)))a.push(x);return a},[]);
+let lows=[],nones=[],rp=0;
+function counts(){lows=review(1);nones=review(0);$('nextLow').textContent=t('Uncertain')+' '+lows.length;$('nextNone').textContent=t('Without level')+' '+nones.length;$('nextLow').disabled=!lows.length;$('nextNone').disabled=!nones.length}
+function next(l){if(!l.length)return;const i=l[rp++%l.length];sel=[i];pick=null;const o=items[i],s=Math.max(o.x1-o.x0,o.y1-o.y0,D.size[0]/40);V.k=Math.min(cv.clientWidth,cv.clientHeight)/s*.4;V.x=(o.x0+o.x1)/2;V.y=(o.y0+o.y1)/2;draw();info()}
+
+/* ---- layers ---- */
+function layerList(){
+  const q=$('q').value.trim().toLowerCase(),b=$('layers'),top=b.scrollTop;
+  b.replaceChildren(...L.layers.map((l,i)=>({l,i})).filter(({l})=>l.name.toLowerCase().includes(q)&&(l.count||openLayer>=0||q)).sort((a,b)=>(b.l.count>0)-(a.l.count>0)||a.l.name.localeCompare(b.l.name)).map(({l,i})=>{
+    const n2=v=>lv(Math.round(v*100)/100),r=l.min==null?t('no level'):l.min===l.max?n2(l.min):n2(l.min)+' … '+n2(l.max),op=i===openLayer;
+    const e=el('div',{className:'ly'+(l.visible?'':' off')+(op?' open':'')},el('div',{},el('input',{type:'checkbox',checked:l.visible,title:l.name,onchange:ev=>setLayer(i,{visible:ev.target.checked})}),
+      el('button',{className:'nm','aria-expanded':op,onclick:()=>{openLayer=op?-1:i;layerList()}},el('span',{textContent:l.name,title:l.name}),el('small',{textContent:t(ROLE[l.role||l.auto])+(l.low?', '+l.low+' '+t('Uncertain').toLowerCase():'')})),
+      el('div',{className:'lv'},el('div',{textContent:r}),el('small',{textContent:l.found+' / '+l.count}))));
+    if(op){const s=el('select',{onchange:ev=>setLayer(i,{role:+ev.target.value})},...ROLE.map((n,k)=>new Option(k?t(n):t(n)+' ('+t(ROLE[l.auto])+')',k,false,k===l.role)));
+      e.append(el('div',{className:'ed'},el('label',{className:'f'},el('span',{textContent:t('Use as')}),s),
+        el('label',{className:'f'},el('span',{textContent:t('Layer level (m)')}),el('input',{type:'number',step:'any',value:l.level??'',placeholder:t('As found'),onchange:ev=>setLayer(i,{level:ev.target.value===''?null:+ev.target.value})})),
+        el('label',{className:'f'},el('span',{textContent:t('Depth below (m)')}),el('input',{type:'number',step:'any',min:0,value:l.depth||'',placeholder:'0',onchange:ev=>setLayer(i,{depth:+ev.target.value||0})}))))}
+    return e}));b.scrollTop=top}
+const apply=l=>{levels(l);info();cut();save()};
+const setLayer=guard(async(i,o)=>apply(await api('layer',{layer:i,...o})));
+
+/* ---- plan drawing ---- */
+let dirty=false,snap=null,slow=0,settle;
+const X=x=>(x-V.x)*V.k+cv.clientWidth/2,Y=y=>cv.clientHeight/2-(y-V.y)*V.k,UX=p=>(p-cv.clientWidth/2)/V.k+V.x,UY=p=>(cv.clientHeight/2-p)/V.k+V.y;
+function ramp(z){const f=Math.max(0,Math.min(.9999,(z-range[0])/(range[1]-range[0])))*(RAMP.length-1),i=Math.floor(f),g=f-i,h=(s,k)=>parseInt(s.substr(1+2*k,2),16);return'#'+[0,1,2].map(k=>Math.round(h(RAMP[i],k)*(1-g)+h(RAMP[i+1],k)*g).toString(16).padStart(2,'0')).join('')}
+const cad=c=>c<0?'#e6eaf3':'#'+(c===0?0x444c5c:c).toString(16).padStart(6,'0');
+function draw(){if(!dirty){dirty=true;requestAnimationFrame(()=>{dirty=false;paint()})}}
+/** While panning a heavy drawing, move the last picture and redraw once the hand stops. */
+function moving(){if(slow>40&&snap){if(!dirty){dirty=true;requestAnimationFrame(()=>{dirty=false;const r=devicePixelRatio,k=V.k/snap.k;cx.setTransform(1,0,0,1,0,0);cx.fillStyle='#10141f';cx.fillRect(0,0,cv.width,cv.height);
+  const sx=(snap.x-V.x)*V.k+cv.clientWidth/2-cv.clientWidth/2*k,sy=cv.clientHeight/2-(snap.y-V.y)*V.k-cv.clientHeight/2*k;cx.drawImage(snap.c,sx*r,sy*r,cv.width*k,cv.height*k);over()})}clearTimeout(settle);settle=setTimeout(draw,140)}else draw()}
+function trace(i){for(const r of i.r){cx.moveTo(X(r[0]),Y(r[1]));for(let j=2;j<r.length;j+=2)cx.lineTo(X(r[j]),Y(r[j+1]));if(i.k===1||i.k===2||i.k===5)cx.closePath()}}
+function paint(){
+  const r=devicePixelRatio,w=cv.clientWidth,h=cv.clientHeight;if(cv.width!==Math.round(w*r)||cv.height!==Math.round(h*r)){cv.width=Math.round(w*r);cv.height=Math.round(h*r)}
+  cx.setTransform(r,0,0,r,0,0);cx.fillStyle='#10141f';cx.fillRect(0,0,w,h);if(!D)return;
+  const t0=performance.now(),x0=UX(0),x1=UX(w),y0=UY(h),y1=UY(0),byL=$('colour').value==='level',fills=new Map,lines=new Map,texts=[],px=1/V.k;
+  const put=(m,k,i)=>{const a=m.get(k);a?a.push(i):m.set(k,[i])};
+  for(const i of items){if(!L.layers[i.l].visible||i.x1<x0||i.x0>x1||i.y1<y0||i.y0>y1)continue;
+    if(i.k===3){if(i.h*V.k>3.5)texts.push(i);continue}
+    const c=byL?(i.v?ramp((i.v[0]+i.v[1])/2):NONE):cad(i.c);
+    if(i.k===2)put(fills,c,i);put(lines,c+(byL&&i.v&&i.v[3]===1?'!':''),i)}
+  for(const[c,a]of fills){cx.fillStyle=c;for(const s of[0,1]){cx.globalAlpha=s?.42:.2;cx.beginPath();for(const i of a)if(i.solid===s)trace(i);cx.fill('evenodd')}}
+  cx.globalAlpha=1;cx.lineWidth=1.2;cx.lineJoin='round';
+  for(const[c,a]of lines){cx.strokeStyle=cx.fillStyle=c.slice(0,7);cx.setLineDash(c[7]?[5,3]:[]);cx.beginPath();let n=0;
+    for(const i of a){if(i.k===4){cx.moveTo(X(i.x0)-2,Y(i.y0));cx.lineTo(X(i.x0)+2,Y(i.y0));cx.moveTo(X(i.x0),Y(i.y0)-2);cx.lineTo(X(i.x0),Y(i.y0)+2)}
+      else if(i.x1-i.x0<px&&i.y1-i.y0<px)cx.rect(X(i.x0),Y(i.y0),.6,.6);else trace(i);if(++n%4000===0){cx.stroke();cx.beginPath()}}cx.stroke()}
+  cx.setLineDash([]);cx.textAlign='center';cx.textBaseline='middle';
+  for(const i of texts){cx.fillStyle=byL?(i.v?ramp(i.v[0]):'#8b95aa'):cad(i.c);cx.save();cx.translate(X(i.r[0][0]),Y(i.r[0][1]));cx.rotate(-i.a);cx.font=(i.h*V.k*1.35).toFixed(1)+'px "Segoe UI","Microsoft JhengHei",sans-serif';const ls=i.t.split('\n');ls.forEach((s,n)=>cx.fillText(s,0,(n-(ls.length-1)/2)*i.h*V.k*1.6,i.w*V.k*1.25));cx.restore()}
+  slow=performance.now()-t0;if(slow>40){const c=snap&&snap.c||document.createElement('canvas');c.width=cv.width;c.height=cv.height;c.getContext('2d').drawImage(cv,0,0);snap={c,x:V.x,y:V.y,k:V.k}}
+  over()}
+function over(){
+  cx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  if(sel.length){cx.strokeStyle='#fff';cx.lineWidth=3;cx.setLineDash([]);for(const s of sel.slice(0,3000)){const i=items[s];if(i.k===3){const x=X(i.r[0][0]),y=Y(i.r[0][1]);cx.strokeRect(x-i.w*V.k/2-4,y-i.h*V.k/2-4,i.w*V.k+8,i.h*V.k+8)}else{cx.beginPath();trace(i);cx.stroke()}}}
+  if(pick&&pick.seg){cx.strokeStyle='#ffd23f';cx.lineWidth=4;cx.beginPath();cx.moveTo(X(pick.seg[0]),Y(pick.seg[1]));cx.lineTo(X(pick.seg[2]),Y(pick.seg[3]));cx.stroke()}
+  secs.forEach((s,n)=>line(s.pts,s.name,n===act));
+  if(draft){const p=[...draft];if(mouse&&p.length<4)p.push(...ortho(mouse));if(p.length>2)line(p,tool==='cut'?nextName():'',true)}
+  if(hoverS!=null&&act>=0){const p=along(secs[act].pts,hoverS/L.unit);if(p){cx.fillStyle='#ff5f56';cx.beginPath();cx.arc(X(p[0]),Y(p[1]),5,0,7);cx.fill()}}}
+function line(p,name,on){
+  cx.strokeStyle=on?'#fff':'#9aa6bd';cx.lineWidth=on?2.2:1.4;cx.setLineDash([14,4,3,4]);cx.beginPath();for(let i=0;i<p.length;i+=2)i?cx.lineTo(X(p[i]),Y(p[i+1])):cx.moveTo(X(p[0]),Y(p[1]));cx.stroke();cx.setLineDash([]);
+  cx.font='600 15px "Segoe UI",sans-serif';cx.textAlign='center';cx.textBaseline='middle';const n=p.length;
+  [[0,2,name],[n-2,n-4,name&&name+"'"]].forEach(([a,b,s])=>{const x=X(p[a]),y=Y(p[a+1]),dx=x-X(p[b]),dy=y-Y(p[b+1]),d=Math.hypot(dx,dy)||1;if(s){cx.fillStyle=on?'#fff':'#9aa6bd';cx.fillText(s,x+dx/d*16,y+dy/d*16)}});
+  if(on&&!draft)for(let i=0;i<n;i+=2){cx.fillStyle='#fff';cx.fillRect(X(p[i])-4,Y(p[i+1])-4,8,8);if(i+2<n){cx.strokeStyle='#fff';cx.lineWidth=1.5;cx.fillStyle='#10141f';cx.beginPath();cx.arc((X(p[i])+X(p[i+2]))/2,(Y(p[i+1])+Y(p[i+3]))/2,4,0,7);cx.fill();cx.stroke()}}}
+function along(p,s){for(let i=0;i+3<p.length;i+=2){const d=Math.hypot(p[i+2]-p[i],p[i+3]-p[i+1]);if(s<=d+1e-9)return[p[i]+(p[i+2]-p[i])*s/d,p[i+1]+(p[i+3]-p[i+1])*s/d];s-=d}return null}
+function zoomFit(){let a=1e300,b=1e300,c=-1e300,d=-1e300;const w=D.size[0],h=D.size[1];for(const i of items){if(!L.layers[i.l].visible)continue;const x=(i.x0+i.x1)/2,y=(i.y0+i.y1)/2;if(Math.abs(x)>w*1.5||Math.abs(y)>h*1.5)continue;a=Math.min(a,i.x0);b=Math.min(b,i.y0);c=Math.max(c,i.x1);d=Math.max(d,i.y1)}
+  if(c<a){a=-w/2;c=w/2;b=-h/2;d=h/2}V.x=(a+c)/2;V.y=(b+d)/2;V.k=Math.min(cv.clientWidth/Math.max(c-a,1e-6),(cv.clientHeight-90)/Math.max(d-b,1e-6))*.94;draw()}
+
+/* ---- plan input ---- */
+let shift=false,drag=null;
+const ortho=m=>{if(!shift||!draft)return m;const dx=m[0]-draft[0],dy=m[1]-draft[1];return Math.abs(dx)>Math.abs(dy)?[m[0],draft[1]]:[draft[0],m[1]]};
+const xy=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+function setTool(n){tool=n;draft=null;for(const b of $('tools').querySelectorAll('[data-tool]'))b.setAttribute('aria-pressed',b.dataset.tool===n);cv.style.cursor=n==='select'?'default':'crosshair';hint();draw()}
+function hint(){const h=tool==='cut'?(draft?'Click the end. Hold Shift for a straight line, Esc to cancel.':'Click the start of the section.'):tool==='number'?(draft?'Click past the last contour.':'Click below the first contour.'):'';$('hint').textContent=t(h);$('hint').hidden=!h}
+function handle(x,y){if(act<0||tool!=='select')return null;const p=secs[act].pts,n=(a,b)=>Math.hypot(X(a)-x,Y(b)-y)<9;for(let i=0;i<p.length;i+=2)if(n(p[i],p[i+1]))return{i};for(let i=0;i+3<p.length;i+=2)if(n((p[i]+p[i+2])/2,(p[i+1]+p[i+3])/2))return{i:i+2,add:true};return null}
+cv.addEventListener('pointerdown',e=>{if(!D)return;cv.focus();cv.setPointerCapture(e.pointerId);const[x,y]=xy(e);const h=e.button===0?handle(x,y):null;if(h&&h.add)secs[act].pts.splice(h.i,0,UX(x),UY(y));drag={x,y,vx:V.x,vy:V.y,b:e.button,h,moved:false}});
+cv.addEventListener('pointermove',e=>{if(!D)return;shift=e.shiftKey;const[x,y]=xy(e);mouse=[UX(x),UY(y)];
+  $('pos').textContent='E '+(mouse[0]+D.origin[0]).toFixed(2)+'   N '+(mouse[1]+D.origin[1]).toFixed(2);
+  if(drag){if(Math.hypot(x-drag.x,y-drag.y)>4)drag.moved=true;if(drag.h){const p=secs[act].pts;p[drag.h.i]=mouse[0];p[drag.h.i+1]=mouse[1];moving();cut();return}
+    if(drag.moved){V.x=drag.vx-(x-drag.x)/V.k;V.y=drag.vy+(y-drag.y)/V.k;moving();return}}
+  if(draft)moving();else if(tool==='select')cv.style.cursor=handle(x,y)?'grab':'default'});
+cv.addEventListener('pointerup',guard(async e=>{const d=drag;drag=null;if(!d)return;const[x,y]=xy(e);if(d.h){cut();save();draw();return}if(d.moved||d.b!==0)return;
+  const m=[UX(x),UY(y)];shift=e.shiftKey;
+  if(tool==='select')return choose(x,y,e.shiftKey);
+  if(!draft){draft=m;hint();draw();return}
+  const q=ortho(m);if(Math.hypot(q[0]-draft[0],q[1]-draft[1])*V.k<4)return;const p=[...draft,...q];
+  if(tool==='cut'){secs.push({name:nextName(),pts:p});act=secs.length-1;setTool('select');tabs();const f=secs.length===1;await cut(true);if(f)await fitScale();save()}
+  else{setTool('select');$('num').returnValue='';$('num').showModal();$('nStart').focus();$('num').onclose=guard(async()=>{if($('num').returnValue!=='ok')return;const r=await api('along',{line:p,start:+$('nStart').value,step:+$('nStep').value});apply(r.levels);toast(r.count+' '+t('contours numbered up to')+' '+lv(r.last)+' ('+r.layer+')')})}}));
+cv.addEventListener('dblclick',e=>{const[x,y]=xy(e),h=handle(x,y);if(h&&!h.add&&secs[act].pts.length>4){secs[act].pts.splice(h.i,2);cut();save();draw()}});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{if(!D)return;e.preventDefault();const[x,y]=xy(e),a=UX(x),b=UY(y);V.k*=Math.exp(-Math.max(-240,Math.min(240,e.deltaY*(e.deltaMode?30:1)))*.0016);const m=Math.max(D.size[0],D.size[1],1e-6);V.k=Math.max(20/m,Math.min(V.k,4e6/m));V.x=a-(x-cv.clientWidth/2)/V.k;V.y=b+(y-cv.clientHeight/2)/V.k;moving()},{passive:false});
+addEventListener('keydown',e=>{if(e.target.closest('input,select,dialog')||e.ctrlKey&&e.key!=='o'||e.altKey)return;const k=e.key.toLowerCase();if(e.ctrlKey){e.preventDefault();pickFile();return}if(!D)return;
+  if(k==='escape'){if(tool!=='select')setTool('select');else{sel=[];pick=null;info();draw()}}else if(k==='c')setTool('cut');else if(k==='s')setTool('select');else if(k==='n')setTool('number');else if(k==='f')zoomFit()});
+function near(i,x,y){let b=1e300,s=null;i.r.forEach((r,ri)=>{const n=r.length,c=i.k===1||i.k===2||i.k===5;for(let j=0;j<n-(c?0:2);j+=2){const e=(j+2)%n,ax=r[j],ay=r[j+1],dx=r[e]-ax,dy=r[e+1]-ay,l=dx*dx+dy*dy,f=l?Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/l)):0,d=Math.hypot(ax+f*dx-x,ay+f*dy-y);if(d<b){b=d;s={ri,j:j/2,e:e/2,f,seg:[ax,ay,r[e],r[e+1]]}}}});return[b,s]}
+function inside(i,x,y){let c=false;for(const r of i.r)for(let a=0,b=r.length-2;a<r.length;b=a,a+=2)if((r[a+1]>y)!==(r[b+1]>y)&&x<(r[b]-r[a])*(y-r[a+1])/(r[b+1]-r[a+1])+r[a])c=!c;return c}
+function choose(px,py,add){
+  const x=UX(px),y=UY(py),tol=7/V.k;let best=-1,bd=tol,bs=null,ar=-1,as=1e300;
+  items.forEach((i,n)=>{if(!L.layers[i.l].visible)return;
+    if(i.k===3){const dx=x-i.r[0][0],dy=y-i.r[0][1],c=Math.cos(i.a),s=Math.sin(i.a);if(i.h*V.k>3.5&&Math.abs(dx*c+dy*s)<i.w/2&&Math.abs(dy*c-dx*s)<i.h/2&&bd>tol*.3){bd=tol*.3;best=n;bs=null}return}
+    if(x<i.x0-tol||x>i.x1+tol||y<i.y0-tol||y>i.y1+tol)return;
+    if(i.k===4){const d=Math.hypot(i.x0-x,i.y0-y);if(d<bd){bd=d;best=n;bs=null}return}
+    const[d,s]=near(i,x,y);if(d<bd){bd=d;best=n;bs=s}
+    if(i.k===2||i.k===5){const z=(i.x1-i.x0)*(i.y1-i.y0);if(z<as&&inside(i,x,y)){as=z;ar=n}}});
+  if(best<0){best=ar;bs=null}
+  if(best<0){if(!add)sel=[]}else if(add)sel=sel.includes(best)?sel.filter(s=>s!==best):[...sel,best];else sel=[best];
+  pick=bs&&sel.length===1&&sel[0]===best?bs:null;info();draw()}
+
+/* ---- selected object ---- */
+const info=guard(async()=>{
+  const b=$('info');if(!sel.length){b.replaceChildren(el('small',{textContent:t('Click a line, area or hatch to see its level. Shift-click adds more.')}));return}
+  const setter=[el('form',{className:'row',style:'margin-top:8px',onsubmit:guard(async e=>{e.preventDefault();const v=e.target.v.value;if(v==='')return;apply(await api('level',{ids:sel,level:+v}))})},el('input',{name:'v',type:'number',step:'any',className:'g',placeholder:t('Set level (m)'),'aria-label':t('Set level (m)')}),el('button',{className:'pri',textContent:t('Set')}))];
+  const back=el('button',{textContent:t('Use found level'),style:'margin-top:6px',onclick:guard(async()=>apply(await api('level',{ids:sel,reset:true})))});
+  if(sel.length>1){b.replaceChildren(el('div',{textContent:sel.length+' '+t('objects selected')}),...setter,back);return}
+  const id=sel[0],i=await api('item',{id});if(sel[0]!==id||sel.length>1)return;
+  const row=(k,v)=>v?[el('dt',{textContent:t(k)}),el('dd',{textContent:v})]:[];let seg='';
+  if(pick&&i.z&&i.z[pick.ri]){const z=i.z[pick.ri],a=z[pick.j],c=z[pick.e];if(a!=null&&c!=null)seg=lv(a)+' → '+lv(c)}
+  b.replaceChildren(el('div',{className:'big',textContent:i.level==null?t('No level found'):Math.abs(i.levelMax-i.level)<.0005?lv(i.level):lv(i.level)+' … '+lv(i.levelMax)}),
+    el('dl',{},...row('This segment',seg),...row('Found from',i.source?t(SRC[i.source]):''),...row('Certainty',i.source?t(CONF[i.confidence]):''),...row('Cut as',t(ROLE[i.role])),...row('Layer',i.layer),...row('Object',i.type+(i.pattern?' '+i.pattern:'')+(i.block?' / '+i.block:'')+(i.handle&&i.handle!=='0'?' #'+i.handle:''))),
+    ...(i.note?[el('small',{textContent:i.note,style:'display:block;margin-top:6px'})]:[]),...setter,...(i.source===9||i.note==='You cleared its level.'?[back]:[]))});
+
+/* ---- sections ---- */
+const nextName=()=>{for(let n=0;;n++){const s=String.fromCharCode(65+n%26)+(n>25?Math.floor(n/26):'');if(!secs.some(x=>x.name===s))return s}};
+function tabs(){$('tabs').replaceChildren(...secs.map((s,i)=>el('button',{role:'tab','aria-selected':i===act,textContent:s.name+'-'+s.name+"'",onclick:()=>{act=i;tabs();cut();draw();save()}})));$('flip').hidden=$('del').hidden=act<0;$('export').disabled=$('preview').disabled=act<0;$('oTitle').placeholder=act<0?'':"SECTION "+secs[act].name+'-'+secs[act].name+"'"}
+const out=()=>({title:$('oTitle').value,scale:+$('oScale').value||200,exaggeration:+$('oEx').value,paper:$('oPaper').value,landscape:$('oLand').value==='1',dpi:+$('oDpi').value,mm:$('oMm').value==='1',datumLabel:$('oDatum').value,datum:$('oBase').value===''?null:+$('oBase').value,gap:+$('oGap').value||0,surface:$('oSurface').checked,table:$('oTable').checked,grid:$('oGrid').checked,fill:$('oFill').checked,marks:$('oMarks').checked});
+function setOut(o){$('oTitle').value=o.title||'';$('oScale').value=o.scale||200;$('oEx').value=String(o.exaggeration||1);$('oPaper').value=o.paper||'A3';$('oLand').value=o.landscape===false?'0':'1';$('oDpi').value=String(o.dpi||300);$('oMm').value=o.mm?'1':'0';$('oDatum').value=o.datumLabel??'mPD';$('oBase').value=o.datum??'';$('oGap').value=o.gap||'';for(const[k,d]of[['surface',1],['table',1],['grid',1],['fill',1],['marks',0]])$('o'+k[0].toUpperCase()+k.slice(1)).checked=o[k]??!!d;if(o.format)format(o.format)}
+const body=()=>({line:secs[act].pts,name:secs[act].name,...out()});
+let cutting=false,again=false;
+/** Redraws the section; while one is being worked out, later requests collapse into one. */
+const cut=guard(async()=>{
+  if(cutting){again=true;return}
+  if(act<0){sec=null;for(const s of $('prof').querySelectorAll('svg'))s.remove();$('none').hidden=false;$('warn').hidden=true;$('read').textContent='';$('fits').textContent='';return}
+  cutting=true;
+  try{const b=body(),p=b.line;let len=0;for(let i=0;i+3<p.length;i+=2)len+=Math.hypot(p[i+2]-p[i],p[i+3]-p[i+1])*L.unit;
+    if(len<=0)return;
+    const pw=$('prof').clientWidth/3.7-60,view={...b,frame:false,paper:'fit',scale:Math.max(1,Math.min(1e6,len*1000/Math.max(60,pw)))};
+    const[v,s]=[await api('section',view),await api('section',b)];sec=v;
+    for(const o of $('prof').querySelectorAll('svg'))o.remove();$('prof').insertAdjacentHTML('afterbegin',v.svg);
+    const g=$('prof').querySelector('svg');g.removeAttribute('width');g.removeAttribute('height');g.setAttribute('viewBox',`10.4 10.4 ${v.w-20.8} ${v.h-38.8}`);
+    $('none').hidden=true;$('warn').hidden=!v.warnings.length;$('warn').textContent=v.warnings.join('  ');
+    $('read').textContent=t('Length')+' '+v.length.toFixed(2)+' m';
+    const f=$('fits');f.className=s.fits?'':'bad';f.textContent=b.paper==='fit'?`${Math.round(s.w)} × ${Math.round(s.h)} mm`:`${t(s.fits?'Fits':'Does not fit')}: ${s.need[0]} × ${s.need[1]} / ${s.room[0]} × ${s.room[1]} mm`}
+  finally{cutting=false;if(again){again=false;cut()}}});
+const fitScale=guard(async()=>{if(act<0)return;const p=$('oPaper').value;const r=await api('section',{...body(),fit:true,paper:p==='fit'?'A3':p});$('oScale').value=r.scale;await cut();save()});
+$('prof').addEventListener('pointermove',e=>{const g=$('prof').querySelector('svg');if(!sec||!g)return;const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(g.getScreenCTM().inverse()),s=(p.x-sec.x0)/sec.sx;if(s<0||s>sec.length)return leave();
+  const z=(sec.h-p.y-sec.y0)/sec.sy+sec.datum;let gr=null;for(const q of sec.ground)if(s>=q[0]&&s<=q[2]){gr=q[1]+(q[3]-q[1])*(q[2]>q[0]?(s-q[0])/(q[2]-q[0]):0);break}
+  const c=sec.crossings.find(c=>Math.abs(c[0]-s)*sec.sx<1.2),sl=sec.slabs.find(q=>s>=q[0]&&s<=q[2]&&Math.abs(z-(q[1]+q[3])/2)*sec.sy<2.5);
+  $('read').textContent=t('Chainage')+' '+s.toFixed(2)+' m   '+(gr==null?'':t('ground')+' '+lv(gr)+'   ')+(sl?sl[6]+' '+lv(sl[1]):c?c[3]+' '+lv(c[1]):t('Level')+' '+lv(z));
+  $('cur').hidden=false;$('cur').style.left=e.clientX-$('prof').getBoundingClientRect().left+'px';hoverS=s;moving()});
+function leave(){$('cur').hidden=true;if(hoverS!=null){hoverS=null;$('read').textContent=sec?t('Length')+' '+sec.length.toFixed(2)+' m':'';draw()}}
+$('prof').addEventListener('pointerleave',leave);
+
+/* ---- output ---- */
+function format(f){fmt=f;$('fm').replaceChildren(...['pdf','dxf','dwg','png','svg','csv'].map(x=>el('button',{type:'button','aria-pressed':x===f,textContent:x.toUpperCase(),onclick:()=>{format(x);save()}})));$('wDpi').hidden=f!=='png';$('wMm').hidden=f!=='dxf'&&f!=='dwg'}
+const saved=r=>{if(r.path)toast(t('Saved')+': '+r.file,t('Show in folder'),()=>api('reveal',{path:r.path}).catch(e=>toast(e.message)))};
+$('export').onclick=guard(()=>busy('Exporting…',async()=>saved(await api('export',{...body(),format:fmt}))));
+$('csv').onclick=guard(()=>busy('Exporting…',async()=>saved(await api('levels.csv',{}))));
+$('preview').onclick=guard(async()=>{const s=await api('section',body());$('sheetBody').innerHTML=s.svg;const g=$('sheetBody').querySelector('svg');g.removeAttribute('width');g.removeAttribute('height');$('sheet').showModal()});
+$('oFit').onclick=e=>{e.preventDefault();fitScale()};
+for(const i of['oTitle','oScale','oEx','oPaper','oLand','oDpi','oMm','oDatum','oBase','oGap','oSurface','oTable','oGrid','oFill','oMarks'])$(i).addEventListener('change',()=>{cut();save()});
+let st;function save(){if(!D)return;clearTimeout(st);st=setTimeout(()=>{const o=out();o.format=fmt;api('state',{page:{secs,act,out:o,colour:$('colour').value}}).catch(()=>{})},500)}
+
+/* ---- the rest ---- */
+const pickFile=guard(()=>load('pick'));
+$('open').onclick=$('open2').onclick=pickFile;$('sample').onclick=guard(()=>load('sample'));
+$('unit').onchange=guard(async e=>{apply(await api('unit',{unit:+e.target.value}))});
+$('q').oninput=()=>L&&layerList();$('allOn').onclick=guard(async()=>D&&apply(await api('visible',{visible:true})));$('allOff').onclick=guard(async()=>D&&apply(await api('visible',{visible:false})));
+$('nextLow').onclick=()=>next(lows);$('nextNone').onclick=()=>next(nones);
+$('reset').onclick=guard(async()=>apply(await api('reset',{})));
+$('flip').onclick=()=>{const p=secs[act].pts,q=[];for(let i=p.length-2;i>=0;i-=2)q.push(p[i],p[i+1]);secs[act].pts=q;cut();draw();save()};
+$('del').onclick=()=>{secs.splice(act,1);act=secs.length-1;tabs();cut();draw();save()};
+$('fit').onclick=zoomFit;$('colour').onchange=()=>{$('legend').hidden=$('colour').value!=='level';draw();save()};
+$('tools').onclick=e=>{const b=e.target.closest('[data-tool]');if(b)setTool(b.dataset.tool)};
+$('notes').onclick=()=>{$('warnl').replaceChildren(...D.warnings.map(w=>el('li',{textContent:w})));$('warnd').showModal()};
+document.addEventListener('click',e=>{const c=e.target.closest('[data-close]');if(c)c.closest('dialog').close()});
+$('split').onpointerdown=e=>{$('split').setPointerCapture(e.pointerId);$('split').onpointermove=m=>{const r=document.querySelector('main').getBoundingClientRect();document.querySelector('main').style.setProperty('--sh',Math.max(120,Math.min(r.height-160,r.bottom-m.clientY))+'px')};$('split').onpointerup=()=>{$('split').onpointermove=null}};
+new ResizeObserver(()=>draw()).observe($('plan'));let rz;new ResizeObserver(()=>{clearTimeout(rz);rz=setTimeout(cut,200)}).observe($('prof'));
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drop')});addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop')});
+addEventListener('drop',guard(async e=>{e.preventDefault();document.body.classList.remove('drop');const f=e.dataTransfer.files[0];if(f)await busy('Opening…',async()=>take(await api('open?name='+encodeURIComponent(f.name),null,await f.arrayBuffer())))}));
+function words(){document.documentElement.lang=lang==='zh'?'zh-Hant':'en';for(const e of document.querySelectorAll('[data-t]')){e.dataset.t=e.dataset.t||e.textContent;e.textContent=t(e.dataset.t)}for(const e of document.querySelectorAll('[data-p]'))e.placeholder=t(e.dataset.p);$('lang').textContent=lang==='zh'?'EN':'繁';if(D){head();layerList();counts();info();tabs();cut();hint()}else counts0()}
+function counts0(){$('nextLow').textContent=t('Uncertain');$('nextNone').textContent=t('Without level')}
+$('lang').onclick=()=>{lang=lang==='zh'?'en':'zh';try{localStorage.lang=lang}catch{}words()};
+try{lang=localStorage.lang||(navigator.language.startsWith('zh')?'zh':'en')}catch{}
+$('ramp').style.background='linear-gradient(90deg,'+RAMP+')';$('scales').append(...[10,20,25,50,75,100,125,150,200,250,300,400,500,600,750,1000,1250,1500,2000,2500,5000,10000].map(s=>new Option('',s)));
+setOut({});format('pdf');words();
+guard(()=>load('start'))().then(()=>{$('legend').hidden=!D||$('colour').value!=='level';window.ready=true});
+const _take=take;take=s=>{_take(s);$('legend').hidden=$('colour').value!=='level'};
+</script>
+</body>
+</html>

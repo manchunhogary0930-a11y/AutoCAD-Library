@@ -1,0 +1,58 @@
+name: LevelCut (Windows)
+
+on:
+  push:
+    paths:
+      - "levelcut/**"
+      - ".github/workflows/levelcut.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Tests
+        shell: pwsh
+        run: |
+          dotnet build levelcut/LevelCut.Tests -c Release
+          levelcut/LevelCut.Tests/bin/Release/net48/LevelCut.Tests.exe
+          exit $LASTEXITCODE
+
+      - name: Build LevelCut.exe
+        run: dotnet build levelcut/LevelCut -c Release
+
+      # Opens a DWG in the real window, cuts a section and exports every format. Each exe runs from a folder
+      # of its own, to prove it needs nothing beside it.
+      - name: Run the new exe and the one in dist
+        shell: pwsh
+        run: |
+          $dwg = Join-Path ([IO.Path]::GetTempPath()) 'levelcut-tests/sample.dwg'
+          $bad = $false
+          foreach ($x in @(@('new', 'levelcut/LevelCut/bin/Release/net48/LevelCut.exe'), @('dist', 'levelcut/dist/LevelCut.exe'))) {
+            $dir = "run-$($x[0])"; New-Item -ItemType Directory $dir, "check/$($x[0])" | Out-Null
+            Copy-Item $x[1] $dir/
+            $p = Start-Process "$dir/LevelCut.exe" -ArgumentList '--check', $dwg, "check/$($x[0])" -PassThru
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host 'Did not finish'; $bad = $true }
+            Get-Content "check/$($x[0])/*.txt"
+            Remove-Item -Recurse -Force "check/$($x[0])/data" -ErrorAction SilentlyContinue
+            Write-Host "$($x[0]): exit code $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { $bad = $true }
+          }
+          if ($bad) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LevelCut
+          path: |
+            levelcut/LevelCut/bin/Release/net48/LevelCut.exe
+            check

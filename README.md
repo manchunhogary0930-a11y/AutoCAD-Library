@@ -1,5 +1,10 @@
 # AutoCAD-Library
 
+Two apps:
+
+- **[LevelCut](levelcut/README.md)**: open a DWG or DXF plan, see the level of each line and area, cut a section and export it to scale. Portable Windows app: [`LevelCut.exe`](levelcut/dist/LevelCut.exe) (1.4 MB).
+- **PlanSync**: drawings and model workspace, below.
+
 ## PlanSync: drawings and model workspace
 
 A web workspace that shows 2D drawing sheets and the 3D building model side by side, with walk-through at eye height and a one-click "Send to Revit" that turns the browser camera into a Revit perspective view.

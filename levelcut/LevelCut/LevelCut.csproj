@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    LevelCut: one portable exe for .NET Framework 4.8, which every Windows 10 and 11 PC already has.
+    The libraries travel inside the exe, compressed.
+      dotnet build LevelCut -c Release      ->  bin/Release/net48/LevelCut.exe
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>LevelCut</AssemblyName>
+    <RootNamespace>LevelCut</RootNamespace>
+    <Description>Cut sections from DWG and DXF drawings</Description>
+    <ApplicationIcon>levelcut.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>none</DebugType>
+    <!-- The exe must run on its own; no .exe.config next to it. -->
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ACadSharp" Version="3.8.67" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <EmbeddedResource Include="web\index.html" LogicalName="LevelCut.index.html" />
+    <EmbeddedResource Include="web\sample.dxf" LogicalName="LevelCut.sample.dxf" />
+    <EmbeddedResource Include="levelcut.ico" LogicalName="LevelCut.icon.ico" />
+  </ItemGroup>
+
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+  <UsingTask TaskName="GzipFiles" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup><Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" /><Folder Required="true" /></ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" /><Using Namespace="System.IO.Compression" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        Directory.CreateDirectory(Folder);
+        foreach (var f in Files)
+          using (var o = File.Create(Path.Combine(Folder, f.GetMetadata("Pack") + ".gz")))
+          using (var z = new GZipStream(o, CompressionLevel.Optimal))
+          using (var i = File.OpenRead(f.ItemSpec)) i.CopyTo(z);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <!-- Every library the app references goes inside it. -->
+  <Target Name="PackLibraries" AfterTargets="ResolveAssemblyReferences" BeforeTargets="AssignTargetPaths;SplitResourcesByCulture;CreateManifestResourceNames;CoreResGen;CoreCompile">
+    <ItemGroup>
+      <Pack Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''"><Pack>lib.%(Filename).dll</Pack></Pack>
+      <Pack Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll"><Pack>native.x64</Pack></Pack>
+      <Pack Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x86\native\WebView2Loader.dll"><Pack>native.x86</Pack></Pack>
+      <Pack Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-arm64\native\WebView2Loader.dll"><Pack>native.arm64</Pack></Pack>
+    </ItemGroup>
+    <GzipFiles Files="@(Pack)" Folder="$(IntermediateOutputPath)pack" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)pack\%(Pack.Pack).gz" LogicalName="%(Pack.Pack).gz" WithCulture="false" Type="Non-Resx" />
+    </ItemGroup>
+  </Target>
+</Project>
