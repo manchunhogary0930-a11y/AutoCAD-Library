@@ -10,6 +10,7 @@ A web workspace that shows 2D drawing sheets and the 3D building model side by s
 | [`prototype/index.html`](prototype/index.html) | Clickable UI prototype in one file, with no dependencies. Open it in a browser. |
 | [`portable/`](portable/README.md) | **PlanSync for Windows**: the app as a portable desktop app (own window, menus, status bar) with a built-in demo Revit. Download [`PlanSync-Lite.exe`](portable/dist/PlanSync-Lite.exe) (1.5 MB) or the self-contained [`PlanSync.exe`](portable/dist/PlanSync.exe) (67 MB). |
 | [`revit-addin/`](revit-addin/README.md) | Revit add-in (2024, 2025, 2026) behind **Send to Revit**, with its bridge, tests and a dev host |
+| [`els/`](els/README.md) | Hong Kong ELS option generator: at least three excavation and lateral support schemes per site, as DXF/DWG, PDF, review mark-up and schedules |
 
 ### What the prototype does
 

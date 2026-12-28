@@ -1,0 +1,676 @@
+"""Preliminary sizing of Hong Kong ELS options (Global Factor Method).
+
+Scheme-stage hand methods only: limit equilibrium with hinges at the struts for walls, simplified
+Bishop circles for open cuts. The staged soil-structure analysis for submission still has to be done
+in a BA-accepted program and checked by the RSE and RGE.
+
+References: PNAP APP-57 (7/2026), GEO Publication No. 1/2023 (EP1), PNAP APP-137 (11/2024),
+PNAP ADV-33 Appendix B2 (checklist), Geotechnical Manual for Slopes (GMS).
+Units: m, kN, kPa, mPD.
+"""
+import math
+
+import numpy as np
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
+
+GW = 9.81
+FS_TOE, FS_HYD, FS_HEAVE, F_STRUCT = 1.5, 1.5, 1.5, 1.4   # APP-57 para 7, App A 2.3.1; EP1 Table 6.1
+E_STEEL = 205000.0                                        # MPa
+
+DEFAULTS = dict(
+    max_cut_angle=30.0,        # deg; project rule, cap for every open cut
+    working_space=1.0,         # m, cap edge to wall face / slope toe
+    min_working_space=0.3,     # m, below this the cap has to be cast against the wall
+    max_strut_vspacing=3.0, strut_spacing=4.0, first_strut_depth=1.0, below_strut=0.5,
+    cantilever_max=3.0, max_strut_unsupported=9.0, over_excavation=0.5,
+    gwl_rise=1.0, water_model="seepage", consequence_category=1,
+    boundary_margin=0.3, batter_berm=1.0, settlement_ratio=0.003,
+    tieback_angle=20.0, tieback_spacing=3.0, tieback_bond_kpa=100.0, tieback_fos=3.0, tieback_hole=0.15,
+    steel_py=265.0, frame_py=345.0, u_pile_factor=0.8,
+)
+KEYS = set("project address drawing_prefix date site_boundary pile_caps cap_thickness ground_level formation_level groundwater_high "
+           "groundwater_low rockhead_level surcharge strata boreholes neighbours utilities adjoining_land parameters notes".split())
+SLOPE_FOS = {1: 1.4, 2: 1.2, 3: 1.05}   # GMS Table 5.1; category 3 is "> 1.0"
+
+# name, kg per m2 of wall, I cm4/m, Z cm3/m, depth m  (BD sample ELS drawing E002)
+SHEET = [("FSP IV", 190.0, 38600, 2270, 0.34), ("FSP VIL", 240.0, 86000, 3820, 0.45)]
+# outside diameter mm, thickness mm, pile spacing m
+PIPE = [(219.1, 10, .4), (273.0, 12.5, .45), (323.9, 12.5, .5), (406.4, 12.5, .6), (508.0, 16, .7),
+        (610.0, 16, .8), (610.0, 20, .8), (711.0, 20, .9), (813.0, 25, 1.0)]
+# name, area cm2, ry cm
+STRUT = [("UC 203x203x46", 58.7, 5.13), ("UC 305x305x97", 123, 7.69), ("UC 356x368x177", 226, 9.54),
+         ("UC 356x368x202", 257, 9.60), ("UC 356x406x235", 299, 10.2), ("UC 356x406x287", 366, 10.3)]
+# name, kg/m, plastic modulus cm3
+WALING = [("UC 203x203x46", 46, 497), ("UB 533x210x92", 92, 2360), ("UB 610x305x179", 179, 5550),
+          ("UB 610x305x238", 238, 7490), ("UB 914x305x289", 289, 12600), ("2 x UB 914x305x289", 578, 25200)]
+
+
+# ---------------------------------------------------------------- input
+class Site:
+    def __init__(self, d):
+        self.d = d
+        self.p = {**DEFAULTS, **d.get("parameters", {})}
+        odd = sorted(set(d) - KEYS) + sorted(set(d.get("parameters", {})) - set(DEFAULTS) - {"wall_type", "include_tieback"})
+        if odd:
+            raise ValueError("Input names not recognised: " + ", ".join(odd))
+        need = ("site_boundary", "pile_caps", "ground_level", "formation_level", "strata", "groundwater_high")
+        missing = [k for k in need if d.get(k) in (None, [], "")]
+        if missing:
+            raise ValueError("Missing input: " + ", ".join(missing))
+        self.boundary = _poly(d["site_boundary"], "site_boundary")
+        caps = [_poly(c["polygon"], "pile cap " + c.get("name", "?")) for c in d["pile_caps"]]
+        self.caps = caps
+        self.cap = unary_union(caps)
+        self.warn = []
+        if self.cap.geom_type != "Polygon":
+            self.cap = self.cap.minimum_rotated_rectangle
+            self.warn.append("Separate pile caps are enclosed in one rectangular excavation.")
+        self.egl, self.fl = float(d["ground_level"]), float(d["formation_level"])
+        self.H = round(self.egl - self.fl, 3)
+        if self.H <= 0:
+            raise ValueError("formation_level must be below ground_level")
+        if not self.boundary.buffer(0.01).contains(self.cap):
+            self.warn.append("The pile cap itself extends beyond the site boundary.")
+        self.strata = sorted(d["strata"], key=lambda s: -s["top"])
+        for s in self.strata:
+            for k in ("name", "top", "gamma", "phi"):
+                if k not in s:
+                    raise ValueError(f"Stratum {s.get('name', '?')} has no '{k}'")
+        if self.strata[0]["top"] < self.egl - 0.01:
+            raise ValueError("The first stratum must start at or above ground_level")
+        self.rock = d.get("rockhead_level")
+        self.q = float(d.get("surcharge", 20.0))
+        self.cap_t = float(d.get("cap_thickness", 0) or 0)
+        self.neigh = [dict(n, poly=_poly(n["polygon"], n["name"])) for n in d.get("neighbours", [])]
+        self.util = [dict(u, line=LineString(u["line"])) for u in d.get("utilities", [])]
+        self.land = [dict(a, poly=_poly(a["polygon"], a["name"])) for a in d.get("adjoining_land", [])]
+        # Design groundwater, EP1 6.5.1
+        gwl = float(d["groundwater_high"])
+        self.gwl_obs = gwl
+        self.gwl = gwl + self.p["gwl_rise"] if gwl >= self.fl else max(gwl + self.p["gwl_rise"], self.fl + self.H / 3)
+        self.gwl = min(self.gwl, self.egl)
+
+    def layer(self, lvl):
+        cur = self.strata[0]
+        for s in self.strata:
+            if lvl <= s["top"] + 1e-9:
+                cur = s
+        return cur
+
+    def cut_layers(self, lo=None):
+        lo = self.fl if lo is None else lo
+        out = []
+        for i, s in enumerate(self.strata):
+            bot = self.strata[i + 1]["top"] if i + 1 < len(self.strata) else -1e9
+            if s["top"] > lo and bot < self.egl:
+                out.append(s)
+        return out
+
+
+def _poly(pts, name):
+    p = Polygon(pts)
+    if not p.is_valid or p.area <= 0:
+        raise ValueError(f"Polygon '{name}' is not valid (crossing or repeated points)")
+    return p
+
+
+def submission(site):
+    """PNAP APP-57 paras 3 and 5."""
+    H = site.H
+    x0, y0, L = _rect(site.cap)[2:]
+    zone = site.cap.buffer(site.p["working_space"] + H, join_style=2)
+    hit = [n["name"] for n in site.neigh if n["poly"].intersects(zone)]
+    hit += [u["name"] for u in site.util if u["line"].intersects(zone) and u.get("diameter_mm", 999) >= 75]
+    hit += [a["name"] for a in site.land if str(a.get("tenure", "")).lower().startswith("road") and a["poly"].intersects(zone)]
+    deep = H > 2.5 and max(y0, L) > 5
+    return dict(required=deep and bool(hit), deep=deep, affected=hit, rge=H > 4.5)
+
+
+# ---------------------------------------------------------------- walls
+def _profile(site, top, dig, toe, q, dz=0.05):
+    """Active + water pressure behind and passive + water in front, at slice mid-points."""
+    n = max(4, int(round((top - toe) / dz)))
+    edge = np.linspace(top, toe, n + 1)
+    mid, h = (edge[:-1] + edge[1:]) / 2, (top - toe) / n
+    j, i = site.gwl, min(site.gwl, dig)
+    if site.p["water_model"] == "hydrostatic" or j <= dig:
+        ur = GW * np.maximum(min(j, top) - mid, 0)
+        ul = np.where(mid < i, GW * np.maximum(i - mid, 0), 0)
+    else:                                   # EP1 7.5.3.2 linear seepage round the toe
+        path = (j - toe) + (i - toe)
+        utoe = 2 * GW * (j - toe) * (i - toe) / path if path > 0 else 0
+        ur = np.where(mid < j, utoe * (j - mid) / max(j - toe, 1e-6), 0)
+        ul = np.where(mid < i, utoe * (i - mid) / max(i - toe, 1e-6), 0)
+    pa, pp = np.zeros(n), np.zeros(n)
+    sv, sp = q, 0.0
+    for k, z in enumerate(mid):
+        s = site.layer(z)
+        f = math.radians(s["phi"])
+        ka = s.get("Ka", math.tan(math.pi / 4 - f / 2) ** 2)
+        kp = s.get("Kp", math.tan(math.pi / 4 + f / 2) ** 2)
+        c, g = s.get("c", 0.0), s["gamma"]
+        sv += g * h / 2
+        pa[k] = max(ka * max(sv - ur[k], 0) - 2 * c * math.sqrt(ka), 0)
+        sv += g * h / 2
+        if z < dig:
+            sp += g * h / 2
+            pp[k] = kp * max(sp - ul[k], 0) + 2 * c * math.sqrt(kp)
+            sp += g * h / 2
+    return mid, h, pa, pp, ur - ul
+
+
+def _embed(site, top, dig, q, strut):
+    """Shallowest toe level meeting FoS 1.5 on passive (moments about lowest strut, or toe if cantilever)."""
+    d = 0.3
+    while d < 40:
+        z, h, pa, pp, w = _profile(site, top, dig, dig - d, q, 0.1)
+        if strut is None:
+            arm = z - (dig - d)
+            m = ((pa + w - pp / FS_TOE) * arm * h).sum()
+        else:
+            sel = z < strut
+            arm = strut - z[sel]
+            m = ((pa + w - pp / FS_TOE)[sel] * arm * h).sum()
+        if m <= 0:
+            return d
+        d += 0.1
+    raise ValueError("No stable embedment found within 40 m; check strata and groundwater input")
+
+
+def _stage(site, top, dig, toe, q, struts):
+    """Strut forces (kN/m) and largest wall moment (kNm/m) for one stage, hinges at struts below the first."""
+    z, h, pa, pp, w = _profile(site, top, dig, toe, q)
+    load = pa + w - pp / FS_TOE
+    T = [0.0] * len(struts)
+    if not struts:
+        m = [(load[:k] * (z[:k] - z[k - 1])).sum() * h for k in range(1, len(z))]
+        return T, max(m)
+    M = 0.0
+    for i, zs in enumerate(struts):
+        upper = z > zs if i == 0 else None
+        if i + 1 < len(struts):
+            zb = struts[i + 1]
+            sel = (z > zb) if i == 0 else (z <= zs) & (z > zb)
+            r = (load[sel] * (z[sel] - zb)).sum() * h / (zs - zb)
+            T[i] += r
+            T[i + 1] += load[sel].sum() * h - r
+        else:
+            sel = np.ones(len(z), bool) if i == 0 else z <= zs
+            # free-earth: stop at the depth where moments about the strut balance
+            mom = np.cumsum(load * np.where(sel, zs - z, 0)) * h
+            below = np.where((mom <= 0) & (z < dig))[0]
+            end = below[0] if len(below) else len(z) - 1
+            sel = sel & (np.arange(len(z)) <= end)
+            if len(below) and end and mom[end - 1] > mom[end]:      # only the part of the last slice that is needed
+                load = load.copy()
+                load[end] *= mom[end - 1] / (mom[end - 1] - mom[end])
+            r = load[sel].sum() * h
+            T[i] += max(r, 0)
+        idx = np.where(sel)[0]
+        for k in idx[:: max(1, len(idx) // 60)]:
+            part = idx[idx <= k]
+            m = (load[part] * (z[part] - z[k])).sum() * h - (r * (zs - z[k]) if z[k] < zs else 0)
+            M = max(M, abs(m))
+    return T, M
+
+
+def _chs(D, t):
+    d = D - 2 * t
+    A = math.pi / 4 * (D * D - d * d) / 100
+    I = math.pi / 64 * (D ** 4 - d ** 4) / 1e4
+    return A * 0.785, I, I / (D / 20)          # kg/m, cm4, cm3
+
+
+def _pc(lam, py, a=5.5):
+    """Compressive strength, Perry-Robertson, HK Steel Code / BS 5950 curve c."""
+    lam0 = 0.2 * math.sqrt(math.pi ** 2 * E_STEEL / py)
+    pe = math.pi ** 2 * E_STEEL / max(lam, 1) ** 2
+    eta = max(a * (lam - lam0) / 1000, 0)
+    f = (py + (eta + 1) * pe) / 2
+    return pe * py / (f + math.sqrt(f * f - pe * py))
+
+
+def _rect(poly):
+    """Minimum rectangle: (origin, unit long axis, unit short axis, long, short)."""
+    c = list(poly.minimum_rotated_rectangle.exterior.coords)
+    e = [(c[i], c[i + 1]) for i in range(4)]
+    L = [math.dist(*x) for x in e]
+    k = 0 if L[0] >= L[1] else 1
+    a, b = e[k]
+    u = ((b[0] - a[0]) / L[k], (b[1] - a[1]) / L[k])
+    c2 = e[k + 1][1]
+    v = ((c2[0] - b[0]) / L[k + 1], (c2[1] - b[1]) / L[k + 1])
+    return a, u, v, L[k], L[k + 1]
+
+
+def diagonals(W, s):
+    """Corner struts per corner so that the short side W is held at not more than spacing s."""
+    return max(1, math.ceil((W / s - 1) / 2 - 1e-6))
+
+
+def wall_design(site, line, top, q, tied=False):
+    """Size an embedded wall on plan line `line` (Polygon), wall head at level `top`."""
+    p, notes = site.p, []
+    H = top - site.fl
+    dig = site.fl - p["over_excavation"]
+    # strut levels
+    struts = []
+    if H > p["cantilever_max"]:
+        z1 = top - p["first_strut_depth"]
+        zl = site.fl + max(1.2, site.cap_t + 0.5)
+        if z1 - zl < 1.5:                          # one layer, low enough to be useful and clear of the cap
+            struts = [round(max(min(zl, z1), top - 1.5), 2)]
+        else:
+            n = math.ceil((z1 - zl) / p["max_strut_vspacing"] - 1e-6)
+            struts = [round(z1 - i * (z1 - zl) / n, 2) for i in range(n + 1)]
+        if struts[-1] - site.fl > 4.0:
+            notes.append(("Major", f"Lowest strut is {struts[-1] - site.fl:.1f} m above formation because of the pile cap "
+                                   "thickness. Consider a lower temporary strut replaced by the cast cap."))
+    # embedment
+    d = _embed(site, top, dig, q, struts[-1] if struts else None) + p["over_excavation"]
+    if not struts:
+        d *= 1.2                                   # EP1 7.3.1 simplified cantilever
+    crit = "toe stability"
+    # piping, EP1 Fig 7.10
+    def piping(d):
+        toe = site.fl - d
+        if site.gwl <= site.fl:
+            return 99.0
+        s = site.layer((toe + site.fl) / 2)
+        head = 2 * (site.gwl - toe) * d / ((site.gwl - toe) + d) - d
+        return (s["gamma"] - GW) * d / (GW * head)
+    while p["water_model"] == "seepage" and piping(d) < FS_HYD and d < 40:
+        d += 0.1
+        crit = "piping"
+    toe = math.floor((site.fl - d) * 10) / 10
+    # wall type, EP1 3.2
+    nmax = max([s.get("N", 0) for s in site.strata if s["top"] > toe] or [0])
+    obstruct = any(s.get("obstructions") for s in site.strata if s["top"] > toe)
+    kind = p.get("wall_type")
+    why = "set by the user"
+    socket = False
+    if site.rock is not None and toe < site.rock:
+        socket, toe = True, round(site.rock - 1.0, 1)
+        notes.append(("Major", "The wall reaches rockhead before the soil embedment is achieved. The toe is drawn with the minimum "
+                               "1.0 m socket (EP1 7.3.1); design the socket or shear pins."))
+    if not kind:
+        r = []
+        if H > 10: r.append("excavation deeper than 10 m")
+        if nmax > 30: r.append(f"SPT N up to {nmax} is above 30, hard to drive")
+        if obstruct: r.append("obstructions expected")
+        if socket: r.append("toe reaches rock")
+        kind, why = ("pipe", "; ".join(r)) if r else ("sheet", "SPT N not above 30 and no obstructions, so a sheet pile wall is practicable")
+    # stages
+    lv = [s - p["below_strut"] for s in struts]
+    stages, env, Mmax = [], [0.0] * len(struts), 0.0
+    for k in range(len(struts) + 1):
+        dg = lv[k] if k < len(struts) else dig
+        T, M = _stage(site, top, dg, toe, q, struts[:k])
+        stages.append(dict(struts=k, dig=round(dg if k < len(struts) else site.fl, 2), T=[round(float(t), 1) for t in T], M=round(float(M), 1)))
+        for i, t in enumerate(T):
+            env[i] = max(env[i], float(t))
+        Mmax = max(Mmax, float(M))
+    # section
+    Zreq = F_STRUCT * Mmax * 1000 / p["steel_py"]
+    pick = None
+    if kind == "sheet":
+        for n, kg, I, Z, dep in SHEET:
+            pick = dict(name=n, kgm2=kg, I=I, Z=Z * p["u_pile_factor"], depth=dep, spacing=None)
+            if pick["Z"] >= Zreq: break
+        if pick["Z"] < Zreq and not p.get("wall_type"):
+            kind, why = "pipe", "no listed sheet pile carries the preliminary moment"
+    if kind == "pipe":
+        for D, t, s in PIPE:
+            kg, I, Z = _chs(D, t)
+            pick = dict(name=f"CHS {D:g}x{t:g} @ {s * 1000:.0f} c/c", kgm2=kg / s, I=I / s, Z=Z / s, depth=D / 1000, spacing=s)
+            if pick["Z"] >= Zreq: break
+    util = Zreq / pick["Z"]
+    if util > 1:
+        notes.append(("Major", f"No listed wall section carries the preliminary moment (utilisation {util:.2f}). Add a strut layer or use a bored pile wall."))
+    if struts and max(env) <= 0:
+        notes.append(("Query", "Strut forces came out as zero; check the soil parameters."))
+    # lateral supports
+    _, u, v, L, W = _rect(line)
+    s = p["tieback_spacing"] if tied else p["strut_spacing"]
+    if tied and env:                               # close the tie-backs up until the bond length is within 10 m
+        per_m = max(env) / math.cos(math.radians(p["tieback_angle"])) * p["tieback_fos"] / (math.pi * p["tieback_hole"] * p["tieback_bond_kpa"])
+        while s > 1.5 and per_m * s > 10: s -= 0.5
+    sup = []
+    for i, z in enumerate(struts):
+        w_sec = next((x for x in WALING if x[2] * p["frame_py"] / 1000 >= F_STRUCT * env[i] * s * s / 9), None)
+        row = dict(layer=i + 1, level=z, T=round(env[i], 0), spacing=s,
+                   waling=(w_sec or WALING[-1])[0], waling_kg=(w_sec or WALING[-1])[1], waling_M=round(F_STRUCT * env[i] * s * s / 9))
+        if not w_sec:
+            notes.append(("Major", f"Waling at layer {i + 1} is overstressed; reduce the support spacing."))
+        if tied:
+            a = math.radians(p["tieback_angle"])
+            F = env[i] * s / math.cos(a)
+            phi = math.radians(site.layer(site.fl)["phi"])
+            hgt = z - site.fl
+            free = max(5.0, hgt * math.sin(math.pi / 4 - phi / 2) / math.sin(math.pi / 4 + phi / 2 + a) + 1.5)
+            fixed = max(3.0, F * p["tieback_fos"] / (math.pi * p["tieback_hole"] * p["tieback_bond_kpa"]))
+            row.update(F=round(F), free=round(free, 1), fixed=round(fixed, 1), reach=round((free + fixed) * math.cos(a), 1))
+            if fixed > 10:
+                notes.append(("Major", f"Tie-back layer {i + 1} needs a {fixed:.0f} m bond length, more than 10 m. Add a layer, or prove a higher bond by trial tests."))
+        else:
+            le = W / math.ceil(W / p["max_strut_unsupported"] - 1e-9)
+            N = F_STRUCT * env[i] * s
+            Nd = N * math.sqrt(2)
+            def ok(x, N, le): return x[1] * _pc(le * 100 / x[2], p["frame_py"]) / 10 * 0.85 >= N
+            main = next((x for x in STRUT if ok(x, N, le)), None)
+            nd = diagonals(W, s)
+            ld = nd * W / (2 * nd + 1) * math.sqrt(2)
+            ld /= math.ceil(ld / p["max_strut_unsupported"] - 1e-9)
+            diag = next((x for x in STRUT if ok(x, Nd, ld)), None)
+            if not main or not diag:
+                notes.append(("Major", f"Strut layer {i + 1} is overstressed; reduce the spacing or add king posts."))
+            m = main or STRUT[-1]
+            row.update(N=round(N), Nd=round(Nd), main=m[0], main_kg=m[1] * .785, diag=(diag or STRUT[-1])[0], le=round(le, 1))
+        sup.append(row)
+    # base heave, EP1 Fig 7.7 (Bjerrum & Eide), only where a clay with su lies at or below formation
+    heave, cut_off = None, True
+    for i, st in enumerate(site.strata):
+        bot = site.strata[i + 1]["top"] if i + 1 < len(site.strata) else -1e9
+        if st.get("su") and bot < site.fl and st["top"] > site.fl - 0.7 * W:
+            nc = min(5.14 * (1 + 0.2 * min(H / W, 2.5)) * (1 + 0.2 * W / L), 9)
+            g = np.mean([x["gamma"] for x in site.cut_layers()])
+            fs = st["su"] * nc / (g * H + q)
+            heave = min(heave or 99, fs)
+            cut_off &= toe <= bot
+    if heave is not None and heave < FS_HEAVE:
+        notes.append(("Major", f"Base heave FoS is {heave:.2f}, below 1.5, before any help from the wall below formation. " +
+                      ("The wall passes through the clay; justify that in the detailed design." if cut_off else "Take the wall through the clay or improve the ground.")))
+    if any(st.get("su") and st["top"] > toe for st in site.strata):
+        notes.append(("Major", "The wall is checked with drained strengths only. Clay with su also needs a short-term (total stress) check, with FoS 2.0 on passive resistance."))
+    if kind == "sheet" and nmax > 30:
+        notes.append(("Major", f"SPT N reaches {nmax}. Pre-boring is needed to get the sheet piles to toe level."))
+    fos_p = piping(site.fl - toe) if p["water_model"] == "seepage" else None
+    if fos_p is not None and fos_p < FS_HYD:
+        notes.append(("Major", f"Piping FoS is {fos_p:.2f}, below 1.5. Provide a cut-off into rock (grout curtain) or a relief system."))
+    return dict(kind=kind, why=why, H=round(H, 2), top=round(top, 2), toe=toe, embed=round(site.fl - toe, 1), governed_by="rock socket" if socket else crit,
+                struts=struts, stages=stages, M=round(Mmax, 0), section=pick, util=round(util, 2), supports=sup, tied=tied,
+                piping=None if fos_p is None else round(min(fos_p, 99), 2), heave=None if heave is None else round(heave, 2),
+                ok=not any(n[0] == "Major" and ("overstressed" in n[1] or "No listed wall" in n[1] or "bond length" in n[1] or "Base heave" in n[1]) for n in notes),
+                curtain=(kind == "pipe" and site.gwl > site.fl), q=round(q, 1), L=L, W=W, notes=notes)
+
+
+# ---------------------------------------------------------------- open cut
+def bishop(site, angle, H, base):
+    """Lowest simplified-Bishop FoS for a straight cut of height H with toe at level `base`."""
+    b = math.tan(math.radians(angle))
+    crest = H / b
+    tops = [s["top"] - base for s in site.strata]
+    g, tp, c = (np.array([s.get(k, 0.0) for s in site.strata], float) for k in ("gamma", "phi", "c"))
+    tp = np.tan(np.radians(tp))
+    gw = site.gwl - base
+    rock = -1e9 if site.rock is None else site.rock - base
+    best = 99.0
+    n = 24
+    for xc in np.linspace(-0.2 * crest, 1.1 * crest, 10):
+        for yc in np.linspace(1.05 * H, 3.5 * H, 9):
+            rt = math.hypot(xc, yc)                       # through the toe
+            for R in (rt * .9, rt * .96, rt, rt * 1.05, rt * 1.12):
+                # entry on the crest and exit on the floor or face
+                if R <= abs(yc - H) or yc - R < rock: continue
+                xr = xc + math.sqrt(R * R - (yc - H) ** 2)
+                if xr <= crest: continue
+                if R >= rt:
+                    xl = xc - math.sqrt(R * R - yc * yc)
+                else:
+                    A, B, C = 1 + b * b, -2 * (xc + yc * b), xc * xc + yc * yc - R * R
+                    disc = B * B - 4 * A * C
+                    if disc <= 0: continue
+                    xl = (-B - math.sqrt(disc)) / (2 * A)
+                    if xl < 0: continue
+                e = np.linspace(xl, xr, n + 1)
+                x, w = (e[:-1] + e[1:]) / 2, (xr - xl) / n
+                ys = np.clip(x * b, 0, H)
+                yb = yc - np.sqrt(np.maximum(R * R - (x - xc) ** 2, 0))
+                if (ys - yb).max() < 0.3: continue
+                W = np.zeros(n)
+                for i in range(len(tops)):
+                    hi = np.minimum(ys, tops[i] if i else 1e9)
+                    lo = np.maximum(yb, tops[i + 1] if i + 1 < len(tops) else -1e9)
+                    W += g[i] * np.maximum(hi - lo, 0) * w
+                W += np.where(x > crest, site.q * w, 0)
+                li = np.array([max([i for i in range(len(tops)) if tops[i] >= y] or [0]) for y in yb])
+                # water table: formation at the toe, straight up to design GWL below the crest
+                wt = np.minimum(np.interp(x, [0, max(crest, .1)], [0, max(gw, 0)]), ys) if gw > 0 else np.full(n, gw)
+                u = GW * np.maximum(wt - yb, 0)
+                sa = (x - xc) / R
+                ca = np.sqrt(np.maximum(1 - sa * sa, 1e-6))
+                drive = (W * sa).sum()
+                if drive <= 0: continue
+                F = 1.3
+                for _ in range(25):
+                    ma = np.maximum(ca + sa * tp[li] / F, 0.2)
+                    Fn = ((c[li] * w + np.maximum(W - u * w, 0) * tp[li]) / ma).sum() / drive
+                    if abs(Fn - F) < 1e-3: break
+                    F = Fn
+                best = min(best, Fn)
+    # shallow slip parallel to the face in cohesionless soil, dry (drainage of the face is a drawing note);
+    # with cohesion the circles above already cover it
+    for s in site.cut_layers(base):
+        if not s.get("c"):
+            best = min(best, math.tan(math.radians(s["phi"])) / b)
+    return float(best)
+
+
+def cut_angle(site, H, base):
+    """Steepest whole-degree angle meeting the target FoS, never above the 30 degree cap."""
+    lim = [(site.p["max_cut_angle"], f"project cap of {site.p['max_cut_angle']:g} degrees")]
+    lim += [(s["max_slope"], f"limit set for {s['name']}") for s in site.cut_layers(base) if s.get("max_slope")]
+    a, why = min(lim, key=lambda x: x[0])
+    target = SLOPE_FOS[int(site.p["consequence_category"])]
+    a = int(a)
+    first = bishop(site, a, H, base)
+    f = first
+    while f < target and a > 8:
+        a -= 1
+        f = bishop(site, a, H, base)
+        why = f"FoS of {target:g} governs (at the {int(min(lim)[0])} degree limit FoS is only {first:.2f})"
+    return dict(angle=a, fos=round(f, 2), target=target, why=why, ok=f >= target, fos_at_limit=round(first, 2))
+
+
+def volume(poly, tan_b, H):
+    """Simpson volume of a battered dig with base `poly`."""
+    f = lambda h: poly.buffer(h / tan_b, join_style=2).area if tan_b else poly.area
+    return H / 6 * (f(0) + 4 * f(H / 2) + f(H))
+
+
+# ---------------------------------------------------------------- options
+def sides(site, ring, need):
+    """Room from each side of `ring` to the site boundary against the room `need`ed."""
+    c = list(ring.exterior.coords)
+    ccw = ring.exterior.is_ccw
+    out = []
+    for i, (a, b) in enumerate(zip(c[:-1], c[1:])):
+        L = math.dist(a, b)
+        n = ((b[1] - a[1]) / L, -(b[0] - a[0]) / L) if ccw else (-(b[1] - a[1]) / L, (b[0] - a[0]) / L)
+        room = 1e9
+        for t in (0, .25, .5, .75, 1):
+            q = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+            ray = LineString([(q[0] - n[0] * .01, q[1] - n[1] * .01), (q[0] + n[0] * 500, q[1] + n[1] * 500)])
+            hit = ray.intersection(site.boundary)
+            room = min(room, 0.0 if hit.is_empty else hit.length - .01)
+        out.append(dict(side=i + 1, a=a, b=b, n=n, room=round(max(room, 0), 2), need=round(need, 2), outside=need > room + 0.01))
+    return out
+
+
+def _settle(site, ring, H):
+    """Preliminary ground settlement: 0.3% He at the edge fading to zero at 2 He (EP1 8.4)."""
+    out = []
+    for n in site.neigh + site.util:
+        x = ring.distance(n.get("poly") or n["line"])
+        s = 1000 * site.p["settlement_ratio"] * H * max(0, 1 - x / (2 * H))
+        out.append(dict(name=n["name"], distance=round(x, 1), settlement=round(s)))
+    return out
+
+
+def options(site):
+    p, H, res = site.p, site.H, []
+    ws = p["working_space"]
+    toe_line = site.cap.buffer(ws, join_style=2)
+    slope = cut_angle(site, H, site.fl)
+    t = math.tan(math.radians(slope["angle"]))
+    berms = 1.5 * math.floor((H - 0.01) / 7.5)
+    run = H / t + berms
+    crest = toe_line.buffer(run, join_style=2)
+    sd = sides(site, toe_line, run)
+    outside = crest.difference(site.boundary)
+    leaves = outside.area > 0.5
+    wall_only = [x["side"] for x in sd if x["outside"]]
+
+    # wall line next to the pile cap, kept inside the boundary
+    space, extra = ws, []
+    line = site.cap.buffer(space + 0.35, join_style=2)
+    while not site.boundary.buffer(-p["boundary_margin"]).contains(line.buffer(0.35, join_style=2)) and space > p["min_working_space"]:
+        space = round(space - 0.1, 2)
+        line = site.cap.buffer(space + 0.35, join_style=2)
+    if space < ws:
+        extra.append(("Minor", f"Working space at the pile cap is reduced to {space:.1f} m to keep the wall inside the boundary."))
+    inside = site.boundary.contains(line.buffer(0.35, join_style=2))
+    if not inside:
+        extra.append(("Major", "There is no room for a wall between the pile cap and the site boundary, even with reduced working space. Set the cap back or cast it against the wall."))
+    ratio = line.area / line.minimum_rotated_rectangle.area
+    if ratio < 0.97:
+        extra.append(("Major", "The excavation is not rectangular. Struts are drawn square across only; the strut and waling layout needs design."))
+
+    def common(key, title, ring):
+        return dict(key=key, title=title, ring=ring, settle=_settle(site, ring, H), notes=[], consents=[], outside=0.0, land=[], proposal=False)
+
+    # A
+    w = wall_design(site, line, site.egl, site.q)
+    A = common("A", ("Pipe pile" if w["kind"] == "pipe" else "Sheet pile") + " wall adjacent to the pile cap, " +
+               (f"{len(w['struts'])} strut layer(s)" if w["struts"] else "cantilever"), line)
+    A.update(type="wall", wall=w, space=space, volume=line.area * H, status="Feasible" if inside else "Not feasible",
+             notes=extra + w["notes"], trigger=leaves)
+    A["reason"] = (f"The open cut would cross the site boundary on side(s) {', '.join(map(str, wall_only)) or 'at corners'}, so the wall is placed next to the pile cap and all works stay inside the site."
+                   if leaves else "The open cut fits inside the site, so this wall is a fallback rather than a necessity.")
+    res.append(A)
+
+    # B
+    B = common("B", f"Open cut at {slope['angle']} degrees" + (" with temporary use of adjoining land" if leaves else " inside the site"), crest)
+    B.update(type="cut", slope=slope, toe_line=toe_line, run=run, berms=berms, outside=round(outside.area, 1), sides=sd,
+             volume=volume(toe_line, t, H))
+    if any(x.get("su") for x in site.cut_layers(site.fl - H)):
+        B["notes"].append(("Major", "The slope is checked with drained strengths only. Clay with su also needs a short-term (total stress) check."))
+    if not slope["ok"]:
+        B["notes"].append(("Major", f"The cut does not reach FoS {slope['target']} even at {slope['angle']} degrees."))
+    clash = [n["name"] for n in site.neigh if n["poly"].intersects(crest)]
+    left = outside
+    refused = False
+    for a in site.land:
+        part = outside.intersection(a["poly"])
+        if part.area < 0.5: continue
+        left = left.difference(a["poly"])
+        st = a.get("borrow", "unknown")
+        B["land"].append(dict(name=a["name"], tenure=a.get("tenure", "unknown"), borrow=st, area=round(part.area, 1), poly=part))
+        refused |= st == "no"
+        B["consents"].append(f"{a['name']} ({part.area:.0f} m2, {a.get('tenure', 'tenure unknown')}): " + consent(a.get("tenure")))
+    if left.area > 0.5:
+        B["land"].append(dict(name="Land not identified", tenure="unknown", borrow="unknown", area=round(left.area, 1), poly=left))
+        B["consents"].append(f"{left.area:.0f} m2 outside the boundary has no owner recorded: identify the tenure first.")
+    if clash:
+        B["notes"].append(("Major", "The cut runs into " + ", ".join(clash) + "."))
+    cross = [u["name"] for u in site.util if u["line"].intersects(crest)]
+    if cross:
+        B["notes"].append(("Major", "The cut exposes " + ", ".join(cross) + ". Divert or support it with the owner's agreement."))
+    unknown = any(x["borrow"] == "unknown" for x in B["land"])
+    agreed = B["land"] and all(x["borrow"] == "agreed" for x in B["land"])
+    if clash or refused or not slope["ok"]:
+        B["status"] = "Not feasible"
+    elif not leaves or agreed:
+        B["status"] = "Feasible"
+    else:
+        B["status"] = "Subject to consent"
+        if unknown: B["notes"].append(("Query", "Ask whether the adjoining land can be borrowed; no answer is recorded for all of it."))
+    if site.gwl > site.fl:
+        B["notes"].append(("Major", f"Formation is {site.gwl - site.fl:.1f} m below design groundwater and an open cut has no cut-off. Assess dewatering and drawdown settlement (PNAP APP-22)."))
+    B["reason"] = (f"The cut needs {run:.1f} m beyond the toe line, which takes {outside.area:.0f} m2 outside the site boundary." if leaves
+                   else f"The cut needs {run:.1f} m beyond the toe line and fits inside the site.")
+    if B["status"] == "Not feasible":
+        B["reason"] += " " + ("Existing structures are in the way." if clash else "The land is recorded as not available." if refused else "The slope is not stable at a practical angle.")
+    res.append(B)
+
+    # C: the hybrid if a useful batter fits inside the site, otherwise tie-backs
+    room = min(x["room"] for x in sides(site, line.buffer(0.35, join_style=2), 0)) - p["boundary_margin"] - p["batter_berm"]
+    up = cut_angle(site, H / 2, site.egl - H / 2)
+    tu = math.tan(math.radians(up["angle"]))
+    h1 = min(room * tu, H / 2) if room > 0 and up["ok"] else 0
+    if h1 >= 1.0:
+        h1 = math.floor(h1 * 10) / 10
+        w = wall_design(site, line, site.egl - h1, site.q + h1 * site.strata[0]["gamma"])
+        top = line.buffer(0.35 + p["batter_berm"] + h1 / tu, join_style=2)
+        C = common("C", f"Hybrid: {h1:.1f} m upper cut at {up['angle']} degrees inside the site, short wall below", top)
+        C.update(type="hybrid", wall=w, slope=up, h1=h1, bench=line.buffer(0.35 + p["batter_berm"], join_style=2), line=line,
+                 volume=line.area * (H - h1) + volume(line.buffer(0.35 + p["batter_berm"], join_style=2), tu, h1), notes=list(extra) + w["notes"], status="Feasible" if inside else "Not feasible")
+        C["reason"] = f"Cutting the top {h1:.1f} m back inside the site lowers the wall height from {H:.1f} m to {H - h1:.1f} m without using other land."
+        res.append(C)
+    if h1 < 1.0 or p.get("include_tieback"):
+        w = wall_design(site, line, site.egl, site.q, tied=True)
+        k = "C" if h1 < 1.0 else "D"
+        if w["struts"]:
+            reach = max(r["reach"] for r in w["supports"])
+            C = common(k, f"Tied-back wall adjacent to the pile cap, {len(w['struts'])} layer(s), no struts", line)
+            zone = line.buffer(0.35 + reach, join_style=2).difference(site.boundary)
+            C.update(type="tied", wall=w, reach=reach, volume=line.area * H, notes=list(extra) + w["notes"], outside=round(zone.area, 1), anchor_zone=zone)
+            for a in site.land:
+                if zone.intersection(a["poly"]).area > 0.5:
+                    C["consents"].append(f"{a['name']} (underground only): " + consent(a.get("tenure"), True))
+            rest = zone
+            for a in site.land: rest = rest.difference(a["poly"])
+            if rest.area > 0.5:
+                C["consents"].append(f"{rest.area:.0f} m2 of the tie-back zone outside the boundary has no owner recorded: identify the tenure first.")
+            hit = [n["name"] for n in site.neigh if n["poly"].intersects(zone)]
+            if hit: C["notes"].append(("Major", "Tie-backs pass below " + ", ".join(hit) + ": check foundations and get the owner's permission."))
+            C["status"] = "Not feasible" if not inside else "Subject to consent" if zone.area > 0.5 else "Feasible"
+            C["reason"] = f"Tie-backs reach {reach:.1f} m from the wall and leave the excavation free of struts."
+        else:
+            C = common(k, "Full-site open face: cantilever wall set back to the site boundary", site.boundary.buffer(-p["boundary_margin"] - .35, join_style=2))
+            w = wall_design(site, C["ring"], site.egl, site.q)
+            C.update(type="wall", wall=w, space=None, volume=C["ring"].area * H, notes=w["notes"], status="Feasible" if inside else "Not feasible")
+            C["reason"] = "The wall follows the site boundary, which gives the widest working area around the pile cap."
+        res.append(C)
+    for o in res:
+        o["proposal"] = o["key"] not in "AB"
+        o["steel"] = _steel(o)
+        if o["type"] != "cut":
+            worst = max([s["settlement"] for s in o["settle"]] or [0])
+            if worst >= 25:
+                o["notes"].append(("Major", f"Preliminary settlement at an adjoining feature is {worst} mm, at or above the 25 mm Action Level 3 in APP-137. A stiffer system or a site-specific assessment is needed."))
+        if "wall" in o and not o["wall"]["ok"] and o["status"] != "Not feasible":
+            o["status"] = "Needs further design"
+            o["reason"] += " A preliminary strength or stability check is not met yet; see the review comments."
+    rank = {"Feasible": 0, "Subject to consent": 1, "Needs further design": 2, "Not feasible": 3}
+    major = lambda o: sum(n[0] == "Major" for n in o["notes"])
+    best = min(res, key=lambda o: (rank[o["status"]], major(o), o["steel"], o["volume"]))
+    return dict(options=res, best=best["key"] if rank[best["status"]] < 2 else None, leaves=leaves, sides=sd, slope=slope, crest=crest, toe_line=toe_line)
+
+
+def consent(tenure, underground=False):
+    t = (tenure or "").lower()
+    if t.startswith("gov"):
+        if underground:
+            return ("LandsD streamlined arrangement (BD circular letter 7.7.2026): temporary, retractable or easily breakable reinforcement, "
+                    "de-stressed after use, deed of indemnity, plans approved by BD first.")
+        return ("LandsD permission and an excavation permit under Cap. 28. LandsD's stated practice is to keep excavation works inside the lot, "
+                "and its 2026 streamlined arrangement covers underground reinforcement only, not a surface cut.")
+    if t.startswith("road"):
+        return "Highways Department excavation permit, with traffic arrangements agreed; street projection may need BO s.31(1)/s.42 exemption."
+    if t.startswith("priv"):
+        return "Written permission of the adjoining lot owner before works start, with reinstatement terms."
+    return "Establish the tenure, then obtain the owner's written permission."
+
+
+def _steel(o):
+    if o["type"] == "cut": return 0.0
+    w = o["wall"]
+    per = 2 * (w["L"] + w["W"])
+    t = per * (w["top"] - w["toe"]) * w["section"]["kgm2"] / 1000
+    for s in w["supports"]:
+        t += per * s["waling_kg"] / 1000
+        if not w["tied"]:
+            t += max(1, round(w["L"] / s["spacing"]) - 1) * w["W"] * s["main_kg"] / 1000
+    return round(t, 1)
