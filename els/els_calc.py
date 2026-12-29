@@ -51,7 +51,7 @@ class Site:
     def __init__(self, d):
         self.d = d
         self.p = {**DEFAULTS, **d.get("parameters", {})}
-        odd = sorted(set(d) - KEYS) + sorted(set(d.get("parameters", {})) - set(DEFAULTS) - {"wall_type", "include_tieback"})
+        odd = sorted(set(d) - KEYS) + sorted(set(d.get("parameters", {})) - set(DEFAULTS) - {"wall_type", "include_tieback", "strut_layers"})
         if odd:
             raise ValueError("Input names not recognised: " + ", ".join(odd))
         need = ("site_boundary", "pile_caps", "ground_level", "formation_level", "strata", "groundwater_high")
@@ -256,7 +256,13 @@ def wall_design(site, line, top, q, tied=False):
     dig = site.fl - p["over_excavation"]
     # strut levels
     struts = []
-    if H > p["cantilever_max"]:
+    if p.get("strut_layers") is not None:          # number of layers fixed by the user
+        n = int(p["strut_layers"])
+        if n:
+            z1 = top - p["first_strut_depth"]
+            zl = min(site.fl + max(1.2, site.cap_t + 0.5), z1 - 1.5 * (n - 1))
+            struts = [round(z1 - i * (z1 - zl) / max(n - 1, 1), 2) for i in range(n)]
+    elif H > p["cantilever_max"]:
         z1 = top - p["first_strut_depth"]
         zl = site.fl + max(1.2, site.cap_t + 0.5)
         if z1 - zl < 1.5:                          # one layer, low enough to be useful and clear of the cap

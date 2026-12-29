@@ -8,6 +8,7 @@ import unittest
 
 import els
 import els_calc as c
+import els_site
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = json.load(open(os.path.join(HERE, "sample_site.json")))
@@ -144,6 +145,62 @@ class Rules(unittest.TestCase):
     def test_bad_input(self):
         for kw in (dict(pile_cap=[]), dict(parameters=dict(max_angle=20)), dict(formation_level=6), dict(strata=[]), dict(site_boundary=[[0, 0], [1, 1], [0, 1], [1, 0]])):
             with self.assertRaises(ValueError): site(**kw)
+
+
+class WholeSite(unittest.TestCase):
+    """60 x 40 m site at +10. One pile cap 2 m from the west side, one in the middle."""
+    def solve(self, **kw):
+        d = dict(site_boundary=[[0, 0], [60, 0], [60, 40], [0, 40]], ground_points=[[0, 0, 10], [60, 0, 10], [60, 40, 10], [0, 40, 10]],
+                 pile_caps=[dict(name="W", formation_level=6.0, polygon=[[2, 12], [12, 12], [12, 28], [2, 28]]),
+                            dict(name="M", formation_level=7.0, polygon=[[30, 15], [40, 15], [40, 25], [30, 25]])],
+                 strata=[dict(name="CDG", depth=0, gamma=19, phi=35, c=5, N=20)], groundwater_depth=5)
+        d.update(kw)
+        s = els_site.SitePlan(d)
+        return s, els_site.solve(s)
+
+    def test_wall_only_where_the_slope_leaves(self):
+        s, r = self.solve()
+        A, B, C = r["options"]
+        self.assertEqual({w["cap"] for w in A["walls"] + C["walls"]}, {"W"})
+        self.assertAlmostEqual(max(w["h"] for w in A["walls"]), 4.0, delta=0.01)
+        self.assertAlmostEqual(max(w["h"] for w in C["walls"]), 4 - 2 * math.tan(math.radians(30)), delta=0.03)
+        self.assertAlmostEqual(r["residual"].max(), 4 - 2 * math.tan(math.radians(30)), delta=0.03)
+        run = 4 / math.tan(math.radians(30))
+        self.assertGreater(B["outside"], (run - 2) * 16)
+        self.assertLess(B["outside"], (run - 2) * (16 + 2 * run))
+        self.assertEqual(A["outside"] + C["outside"], 0)
+        self.assertLess(A["volume"], C["volume"]); self.assertLess(C["volume"], B["volume"])
+
+    def test_walls_follow_the_outline(self):
+        for w1 in (1, 2, 3):
+            s, r = self.solve(ground_points=[[0, 0, 10.2], [60, 0, 9.6], [60, 40, 10], [0, 40, 10.6]], wall_types=[
+                dict(type="B", max_height=w1, layers=0), dict(type="A", max_height=w1 + .7, layers=1), dict(type="C", max_height=6, layers=2)])
+            for o in r["options"]:
+                for w in o["walls"]:
+                    cap = next(c["poly"] for c in s.caps if c["name"] == w["cap"])
+                    self.assertTrue(cap.exterior.buffer(0.15).contains(w["line"]))
+
+    def test_types_and_cap(self):
+        s, r = self.solve(parameters=dict(max_cut_angle=45))
+        self.assertEqual(s.a, 30)
+        self.assertEqual({w["type"] for w in r["options"][0]["walls"]}, {"A"})
+        self.assertEqual({w["type"] for w in r["options"][2]["walls"]}, {"B"})
+
+    def test_slope_too_steep_for_the_soil(self):
+        _, r = self.solve(strata=[dict(name="FILL", depth=0, gamma=19, phi=30, c=0, N=8)])
+        self.assertEqual([o["status"] for o in r["options"][1:]], ["Needs further design"] * 2)
+
+    def test_volume_of_a_pit(self):
+        _, r = self.solve(pile_caps=[dict(name="M", formation_level=7.0, polygon=[[25, 15], [35, 15], [35, 25], [25, 25]])])
+        a, run = 100, 3 / math.tan(math.radians(30))
+        v = 100 * 3 + 40 * run * 3 / 2 + math.pi * run ** 2 * 3 / 3
+        self.assertAlmostEqual(r["options"][2]["volume"], v, delta=0.03 * v)
+        self.assertEqual([len(o["walls"]) for o in r["options"]], [0, 0, 0])
+
+    def test_refused_land_and_bad_input(self):
+        land = [dict(name="LOT 2", tenure="private", borrow="no", polygon=[[-20, -5], [0, -5], [0, 45], [-20, 45]])]
+        self.assertEqual(self.solve(adjoining_land=land)[1]["options"][1]["status"], "Not feasible")
+        with self.assertRaises(ValueError): self.solve(ground_level=5)
 
 
 class Output(unittest.TestCase):

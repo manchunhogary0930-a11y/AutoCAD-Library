@@ -14,6 +14,7 @@ Reads one site description and draws at least three excavation and lateral suppo
 ```
 pip install ezdxf shapely numpy pymupdf openpyxl
 python3 els.py sample_site.json out          # add --dwg if ODAFileConverter or LibreDWG dxf2dwg is installed
+python3 els_site.py sample_multi.json out2     # a site with many pile caps
 python3 els_markup.py any.pdf comments.json marked.pdf
 python3 test_els.py
 ```
@@ -29,6 +30,18 @@ Output: one DXF per option on A1 sheets, `ELS_drawings.pdf`, `ELS_review_markup.
 - Optional: `cap_thickness`, `surcharge`, `rockhead_level`, `groundwater_low`, `boreholes`, `neighbours`, `utilities`, `adjoining_land` (`tenure`: road, government or private; `borrow`: agreed, possible, unknown or no), and `parameters` to change any value in `DEFAULTS` in `els_calc.py`.
 
 Names that are not recognised stop the run.
+
+### Many pile caps on one site: `els_site.py`
+
+From every pile cap outline the ground is cut back at 30 degrees at most. A pile wall is drawn only where that slope would pass the site boundary, and each length gets a wall type from the height it retains.
+
+- **A** retains the full depth next to the pile cap.
+- **B** carries the open cut onto borrowed land.
+- **C** slopes down inside the site to a shorter wall. The soil in the slope counts in full as surcharge on the wall, which is on the safe side.
+
+`sample_multi.json` shows the input. Each pile cap has its own `formation_level`, and its polygon is the final excavation outline with the working space. `ground_points` are spot levels `[x, y, level]`, strata use `depth` below ground, and `wall_types` sets the greatest retained height and the strut layers of each type. `reference_walls` adds two sheets that compare the result with walls from another drawing. Strata are optional, but without them no wall length is given.
+
+This part writes DXF, PDF and JSON, with a wall schedule on the sheets. It uses one soil profile, draws struts for guidance only, and warns when the 30 degree slope does not meet the target factor of safety; it does not flatten the slope.
 
 ## Limits
 

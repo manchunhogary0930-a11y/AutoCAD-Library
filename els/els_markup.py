@@ -45,7 +45,7 @@ def mark(src, comments, dst, author="ELS review"):
         a.set_info(title=author, subject=c.get("severity", "Query"), content=f"R{i} [{c.get('severity', 'Query')}] {c['text']}")
         a.update()
         t = pymupdf.Rect(r.x0 - 36, r.y0 + 18 * (n - 1), r.x0 - 5, r.y0 + 18 * (n - 1) + 17)
-        f = page.add_freetext_annot(t, f"R{i}", fontsize=10, text_color=(1, 1, 1), fill_color=col, align=1)
+        f = page.add_freetext_annot(t, f"R{i}", fontsize=10, text_color=(1, 1, 1), fill_color=col, align=1, rotate=page.rotation)
         f.set_info(title=author, content=f"R{i}")
         f.update()
     doc.save(dst, deflate=True, garbage=3)
