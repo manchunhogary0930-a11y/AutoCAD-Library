@@ -203,6 +203,75 @@ class WholeSite(unittest.TestCase):
         with self.assertRaises(ValueError): self.solve(ground_level=5)
 
 
+class Stages(unittest.TestCase):
+    """sample_stage.json: a 4.5 m cap 3 m from the road side and a 2.8 m podium 3 m from agreed land."""
+    @classmethod
+    def setUpClass(cls):
+        import els_stage
+        cls.S = els_stage
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample_stage.json")) as f: cls.d = json.load(f)
+        cls.site = els_stage.Plan(cls.d)
+        cls.opts = {o.key: o for o in els_stage.make(cls.site)}
+
+    def test_which_side_gets_a_wall(self):
+        A, B, C = (self.opts[k] for k in "ABC")
+        self.assertEqual([len(o.walls) for o in (A, B, C)], [2, 0, 1])
+        self.assertEqual(A.out.area, 0)
+        self.assertTrue(all(-15 <= x <= 0.01 for x in (C.out.bounds[0], C.out.bounds[2])))
+        self.assertEqual([o.status for o in (A, B, C)], ["Feasible", "Subject to consent", "Feasible"])
+        self.assertTrue(self.site.b.contains(A.walls[1]["line"]))
+
+    def test_levels_and_berm(self):
+        C, t = self.opts["C"], math.tan(math.radians(30))
+        self.assertAlmostEqual(C.level(30, 10)[0], 4.5); self.assertAlmostEqual(C.level(30, 43)[0], 6.2 + 3 * t)
+        self.assertAlmostEqual(C.level(30, 2.5)[0], 4.5 + .5 * t); self.assertAlmostEqual(C.level(30, 2.5, 1)[0], 7 - .5 * t)
+        self.assertAlmostEqual(C.level(30, 1)[0], 9.0)          # ground behind the wall is untouched
+
+    def test_toe_levels(self):
+        for r in self.opts["A"].runs:
+            self.assertLessEqual(r["toe"], r["cases"][0]["toe"] + 1e-9); self.assertLess(r["cases"][0]["toe"] - r["toe"], .5)
+            self.assertLess(r["toe_alt"][0][1], r["toe"])      # weaker soil needs a deeper toe
+            self.assertAlmostEqual(r["h"], 9 - r["fel"], delta=.01)
+        # a flat floor gives the same toe as the wall design on its own
+        w = self.opts["A"].walls[1]
+        r = next(r for r in w["runs"] if r["length"] > 15)
+        cs = self.S._calc_site(self.site, self.d["soil_cases"][0], r["cases"][0]["eff"], 0, .5)
+        cs.gwl = 6.0
+        self.assertAlmostEqual(c.wall_design(cs, cs.cap, cs.egl, cs.q)["toe"], r["cases"][0]["toe"], delta=.15)
+
+    def test_lower_floor_in_front_deepens_the_toe(self):
+        deep = json.loads(json.dumps(self.d))
+        deep["pile_caps"].append(dict(name="PIT", formation_level=2.5, polygon=[[22, 6], [38, 6], [38, 12], [22, 12]]))
+        toe = lambda opts: next(r["toe"] for o in opts if o.key == "C" for r in o.runs if r["type"] == "2")
+        self.assertLess(toe(self.S.make(self.S.Plan(deep))), toe(self.opts.values()))
+
+    def test_backfill_volume(self):
+        d = json.loads(json.dumps(self.d))
+        d.update(pile_caps=[dict(name="C", formation_level=6.0, top=8.0, backfill=8.5, polygon=[[20, 20], [30, 20], [30, 30], [20, 30]])], wall_line=[])
+        o = self.S.make(self.S.Plan(d))[1]
+        run = 3 / math.tan(math.radians(30))
+        dig = 100 * 3 + 40 * run * 3 / 2 + math.pi * run ** 2
+        self.assertAlmostEqual(o.vol, dig, delta=.02 * dig); self.assertAlmostEqual(o.concrete, 200, delta=4)
+        self.assertAlmostEqual(o.fill, dig - 200 - 50, delta=.03 * dig)
+
+    def test_bad_input(self):
+        for k, v in (("groundwater_level", None), ("strut_level", None), ("ground_points", [[0, 0, 9], [1, 1, 8], [2, 0, 9]])):
+            with self.assertRaises(ValueError): self.S.Plan(dict(self.d, **{k: v}))
+
+    def test_sheets(self):
+        import ezdxf, pymupdf, els_stage_draw
+        with tempfile.TemporaryDirectory() as t:
+            opts, files, pdf = els_stage_draw.build(self.site, t)
+            n = 0
+            for f in files:
+                q = ezdxf.readfile(f)
+                self.assertFalse(q.audit().has_errors); n += len(q.layouts) - 1
+            p = pymupdf.open(pdf)
+            self.assertEqual((len(files), len(p), n), (4, 12, 12))
+            text = "".join(g.get_text() for g in p)
+            for w in ("TOE LEVEL", "CREST POINTS", "SECTION A", "STAGE 3: BACKFILL"): self.assertIn(w, text)
+
+
 class Output(unittest.TestCase):
     def test_files(self):
         import ezdxf, pymupdf

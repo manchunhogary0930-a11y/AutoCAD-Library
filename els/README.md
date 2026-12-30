@@ -15,6 +15,7 @@ Reads one site description and draws at least three excavation and lateral suppo
 pip install ezdxf shapely numpy pymupdf openpyxl
 python3 els.py sample_site.json out          # add --dwg if ODAFileConverter or LibreDWG dxf2dwg is installed
 python3 els_site.py sample_multi.json out2     # a site with many pile caps
+python3 els_stage.py sample_stage.json out3    # toe levels, F.E.L. profile, sections and backfilling stages
 python3 els_markup.py any.pdf comments.json marked.pdf
 python3 test_els.py
 ```
@@ -42,6 +43,18 @@ From every pile cap outline the ground is cut back at 30 degrees at most. A pile
 `sample_multi.json` shows the input. Each pile cap has its own `formation_level`, and its polygon is the final excavation outline with the working space. `ground_points` are spot levels `[x, y, level]`, strata use `depth` below ground, and `wall_types` sets the greatest retained height and the strut layers of each type. `reference_walls` adds two sheets that compare the result with walls from another drawing. Strata are optional, but without them no wall length is given.
 
 This part writes DXF, PDF and JSON, with a wall schedule on the sheets. It uses one soil profile, draws struts for guidance only, and warns when the 30 degree slope does not meet the target factor of safety; it does not flatten the slope.
+
+### Toe levels, F.E.L. profile and stages: `els_stage.py`
+
+For a site with several excavation levels on one platform level. Each option gets four A1 sheets: layout with wall setting-out points, toe levels and crest coordinates; wall elevations with the F.E.L. profile; sections; and the stages with volumes, including backfilling.
+
+- **A** puts a wall on every side where the slope would leave the site, **B** has no wall, **C** uses land marked `agreed` for the open cut and a wall elsewhere.
+- `wall_line` fixes a wall alignment by named points, with the wall type of each length. Other walls follow the excavation outline.
+- Each length between two points gets its own toe level. A lower floor or slope in front of the wall reduces the passive resistance in proportion to its distance within the passive wedge. This is an approximation.
+- A strutted type is dug in two steps: a berm from `berm_level` stays until the cap behind it is cast, then struts at `strut_level` bear on the cap.
+- `soil_cases` lists the design soil first, then others to show how far the toe would move.
+
+`sample_stage.json` shows the input.
 
 ## Limits
 
