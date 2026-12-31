@@ -85,7 +85,7 @@ class Option:
         self.crest = full.difference(unary_union(back)) if back else full
         if self.crest.geom_type == "MultiPolygon":     # slivers beyond the wall ends
             self.crest = unary_union([g for g in self.crest.geoms if g.intersects(site.fel.buffer(-.5))])
-        self.berm = Polygon()
+        self.clash, self.struts, self.cuts = [], [], []
 
     def level(self, x, y, stage=2):
         """Excavated level: stage 1 keeps the berms in front of strutted walls, stage 2 is final."""
@@ -278,6 +278,9 @@ def make(site):
                     r["zone"] = line.buffer(w["side"] * reach, single_sided=True, join_style=2)
                 w["runs"].append(r)
             for r in w["runs"]: _design(site, o, w, r)
+        o.runs = [r for w in o.walls for r in w["runs"]]
+        layout_struts(site, o)
+        o.cuts = cut_levels(site, o)
         _measure(site, o)
         opts.append(o)
     return opts
@@ -317,11 +320,156 @@ def _measure(site, o):
         k = u["geom"].intersection(o.crest)
         o.utils.append(dict(name=u["name"], crest=u["geom"].distance(o.crest), wall=min(d) if d else None, inside=k.length,
                             depth=float((site.egl - o.level(*np.array([k.interpolate(t, normalized=True).coords[0] for t in np.linspace(0, 1, 60)]).T)).max()) if k.length > .1 else 0))
-    runs = [r for w in o.walls for r in w["runs"]]
-    o.runs, o.length = runs, sum(r["length"] for r in runs)
+    runs = o.runs
+    o.length = sum(r["length"] for r in runs)
     o.steel = sum(r["length"] * (site.egl - r["toe"]) * next(s[1] for s in calc.SHEET if s[0] == r["section"]) / 1000 for r in runs)
     b = {l["borrow"] for l in o.land}
-    o.status = "Not feasible" if "no" in b else "Needs further design" if any(r["over"] or r["util"] > 1 for r in runs) else "Subject to consent" if b - {"agreed"} else "Feasible"
+    o.status = "Not feasible" if "no" in b else "Needs further design" if o.clash or any(r["over"] or r["util"] > 1 for r in runs) or any(t["section"] == "ABOVE LIST" for t in o.struts) else "Subject to consent" if b - {"agreed"} else "Feasible"
+
+
+def _members(st):
+    """Centre lines of one strut set as LineStrings."""
+    return [LineString([a, b]) for a, b, _ in st["members"]]
+
+
+def _corner(w, r0, r1):
+    """Turn at the joint of two strutted lengths, in degrees; positive where the struts would converge."""
+    a, b = r0["line"], r1["line"]
+    d0, d1 = min(1, a.length / 2), min(1, b.length / 2)      # over a metre: line ends can hold near-duplicate points
+    p, q, g, h = a.interpolate(a.length - d0), a.interpolate(a.length), b.interpolate(0), b.interpolate(d1)
+    u, v = (q.x - p.x, q.y - p.y), (h.x - g.x, h.y - g.y)
+    return math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])) * w["side"]
+
+
+def layout_struts(site, o):
+    """Struts from the waling to the partial cap cast in stage 1.
+
+    Straight lengths: main strut MS square to the wall with two splays KS. Where the wall turns towards the excavation,
+    square struts from both walls would cross, so each corner gets one diagonal strut DS on the bisector, with splays to
+    both walings, bearing on a chamfer of the partial cap. Each corner strut takes the wall near the corner, and the
+    square struts start beyond that length.
+    """
+    caps = unary_union([c["poly"] for c in site.caps if c["top"]])
+    o.cast, o.struts = caps, []
+    zones = [r["zone"] for r in o.runs if "zone" in r]
+    if not zones: return
+    o.cast = caps.difference(unary_union(zones))
+    big = site.q["main_strut_spacing"]
+    cmax = 5.0
+    chamfer = []
+    for w in o.walls:
+        rs = w["runs"]
+        turn = [i for i in range(len(rs) - 1) if "zone" in rs[i] and "zone" in rs[i + 1] and _corner(w, rs[i], rs[i + 1]) > 30]
+        used = {i: [0.0, 0.0] for i in range(len(rs))}
+        for i in turn:
+            r0, r1 = rs[i], rs[i + 1]
+            # a length with a corner at both ends is shared
+            c = min(r0["length"] / (2 if i - 1 in turn else 1), r1["length"] / (2 if i + 1 in turn else 1), cmax)
+            cov = [r["length"] if not both and r["length"] - c < 2.5 else c for r, both in ((r0, i - 1 in turn), (r1, i + 1 in turn))]
+            # the diagonal crosses in front of a longer wall, so its square struts start at least 4 m from the corner
+            cov = [max(q, 4.0) if r["length"] - q > 6 else q for q, r in zip(cov, (r0, r1))]
+            used[i][1], used[i + 1][0] = cov
+            P = r1["line"].coords[0]
+            n0, n1 = (_square(w, r["s0"] + r["length"] / 2) for r in (r0, r1))
+            v = (n0[0] + n1[0], n0[1] + n1[1]); k = math.hypot(*v); v = (v[0] / k, v[1] / k)
+            hit = LineString([P, (P[0] + v[0] * 20, P[1] + v[1] * 20)]).intersection(o.cast)
+            if hit.is_empty: o.clash.append(f"no partial cap in line with the corner at {r0['to']}"); continue
+            L = Point(P).distance(hit) + .35
+            end = (P[0] + v[0] * L, P[1] + v[1] * L)
+            m = [(P, end, "DS")]
+            cs = max(v[0] * n0[0] + v[1] * n0[1], .3)      # square distance from the wall per metre of diagonal
+            for j, (side, q, sg) in enumerate(((r0, cov[0], -1), (r1, cov[1], 1))):
+                for f in ((.4, .8) if max(cov) > 3.5 else (.65,)):
+                    t = w["line"].interpolate(r1["s0"] + sg * f * q)
+                    d = min((f * max(cov) + .2) / cs, L - .9)
+                    m.append(((t.x, t.y), (P[0] + v[0] * d, P[1] + v[1] * d), "KS"))
+# both walings loaded as the heavier side; any difference goes along the waling as a thrust
+            F = calc.F_STRUCT * 2 * cs * max(r0["T"] * cov[0], r1["T"] * cov[1])
+            o.struts.append(dict(kind="DS", at=r0["to"], members=m, N=F, L=L, takes=sum(cov)))
+            p = (-v[1], v[0])
+            c0, c1 = (end[0] + p[0], end[1] + p[1]), (end[0] - p[0], end[1] - p[1])
+            chamfer.append(Polygon([c0, c1, (c1[0] - v[0], c1[1] - v[1]), (c0[0] - v[0], c0[1] - v[1])]))
+        for i, r in enumerate(rs):
+            if "zone" not in r: continue
+            a, b = used[i]
+            M = r["length"] - a - b
+            if M < 1.2: continue
+            n = max(1, math.ceil(M / big - .05))
+            for j in range(n):
+                s = r["s0"] + a + M * (j + .5) / n
+                p, v = _normal(w["line"], s, w["side"])
+                hit = LineString([p, (p[0] + v[0] * 14, p[1] + v[1] * 14)]).intersection(o.cast)
+                if hit.is_empty:
+                    q = shapely.shortest_line(Point(p), o.cast).coords[1]
+                    L = math.dist(p, q); v = ((q[0] - p[0]) / L, (q[1] - p[1]) / L)
+                else: L = Point(p).distance(hit)
+                k = (p[0] + v[0] * L * .5, p[1] + v[1] * L * .5)
+                m = [(p, (p[0] + v[0] * L, p[1] + v[1] * L), "MS")]
+                h = min(site.q["waling_span"], M / n * .42)
+                for d in (-h, h):
+                    t = w["line"].interpolate(s + d)
+                    m.append(((t.x, t.y), k, "KS"))
+                sq = abs(v[0] * _normal(w["line"], s, w["side"])[1][0] + v[1] * _normal(w["line"], s, w["side"])[1][1])
+                o.struts.append(dict(kind="MS", at=f"{r['from']}-{r['to']}", members=m, N=calc.F_STRUCT * r["T"] * M / n / max(sq, .5), L=L, takes=M / n))
+    if chamfer: o.cast = o.cast.difference(unary_union(chamfer))
+    if o.cast.geom_type != "Polygon": o.cast = shapely.MultiPolygon([g for g in o.cast.geoms if g.geom_type == "Polygon" and g.area > .5])
+    count = {}
+    for t in o.struts:
+        count[t["kind"]] = count.get(t["kind"], 0) + 1
+        t["id"] = f"{t['kind']}{count[t['kind']]}"
+        m = next((x for x in calc.STRUT if x[1] * calc._pc(t["L"] * 100 / x[2], 345) / 10 * .85 >= t["N"]), None)
+        t["section"] = m[0] if m else "ABOVE LIST"
+    o.clash += clashes(o)
+
+
+def _square(w, s): return _normal(w["line"], s, w["side"])[1]
+
+
+def clashes(o, gap=.5):
+    """Pairs of strut sets closer than `gap` (centre lines), and struts that cross a wall."""
+    out = []
+    for i, a in enumerate(o.struts):
+        A = unary_union(_members(a))
+        for b in o.struts[i + 1:]:
+            if A.distance(unary_union(_members(b))) < gap: out.append(f"{a['id']} with {b['id']}")
+        for w in o.walls:
+            for l in _members(a):
+                x = l.intersection(w["line"])
+                if not x.is_empty and any(Point(q).distance(Point(l.coords[0])) > .05 for g in getattr(x, "geoms", [x]) for q in g.coords): out.append(f"{a['id']} with {w['name']}")
+    return out
+
+
+def cut_levels(site, o, step=.25):
+    """Open cut extent of every floor level: the ground cut back at the slope angle from that floor up to the next floor,
+    or up to the platform. Each point of the excavation belongs to one cut only, the one that sets its level. Returns, deepest first, dict(fl, names, toe, area, up)."""
+    import contourpy
+    x0, y0, x1, y1 = o.crest.buffer(2).bounds
+    x, y = np.arange(x0, x1, step), np.arange(y0, y1, step)
+    X, Y = np.meshgrid(x, y)
+    P = shapely.points(X.ravel(), Y.ravel())
+    floors = [(c["fl"], c["poly"]) for c in site.caps] + [(fl, g) for g, fl in o.flat]
+    levels = sorted({f for f, _ in floors})
+    toe = {f: unary_union([g for h, g in floors if h == f]) for f in levels}
+    z = {f: f + shapely.distance(P, toe[f]) * site.t for f in levels}
+    out = []
+    for i, f in enumerate(levels):
+        up = np.min([z[h] for h in levels if h != f] + [np.full(len(P), site.egl)], axis=0)
+        lines = contourpy.contour_generator(x, y, (up - z[f]).reshape(X.shape)).lines(0.0)
+        rings = [Polygon(l) for l in lines if len(l) > 3]
+        area = Polygon()
+        for g in sorted((g.buffer(0) for g in rings), key=lambda g: -g.area): area = area.symmetric_difference(g)
+        area = area.intersection(o.crest)
+        area = unary_union([g for g in getattr(area, "geoms", [area]) if g.geom_type == "Polygon" and g.area > 1]).buffer(.02).buffer(-.02)
+        parts = []
+        for g in sorted(getattr(area, "geoms", [area]), key=lambda g: -g.centroid.y):
+            parts.append(dict(names=[c["name"] for c in site.caps if c["fl"] == f and c["poly"].intersection(g).area > 1], area=g.simplify(.04)))
+        out.append(dict(fl=f, toe=toe[f], area=area.simplify(.04), parts=parts, up=levels[i + 1:] + [site.egl]))
+    return out
+
+
+def crest_level(site, cut, x, y):
+    """Level where the cut of one floor meets the next floor, slope or platform."""
+    return round(min(cut["fl"] + cut["toe"].distance(Point(x, y)) * site.t, site.egl), 3)
 
 
 def slopes(site):

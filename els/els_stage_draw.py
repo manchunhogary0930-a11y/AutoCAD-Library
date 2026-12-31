@@ -16,6 +16,7 @@ import els_draw as draw
 import els_stage as S
 
 lv = lambda z, n=3: f"{z:+.{n}f}"
+CUTCOL = [94, 200, 32, 140, 12]      # one colour for each floor level, deepest first
 WALLCOL = {0: 6, 1: 5, 2: 30}
 
 
@@ -32,30 +33,41 @@ def _cap_levels(site):
     return out
 
 
-def _struts(site, o, r, w):
-    """Main strut and two knee struts from the waling to the face of the cap cast in stage 1."""
-    n = max(1, round(r["length"] / site.q["main_strut_spacing"]))
-    b = site.q["waling_span"]
-    cast = unary_union([c["poly"] for c in site.caps if c["top"]]).difference(r["zone"])
-    out = []
-    for i in range(n):
-        s = r["s0"] + r["length"] * (i + .5) / n
-        p, v = S._normal(w["line"], s, w["side"])
-        hit = LineString([p, (p[0] + v[0] * 14, p[1] + v[1] * 14)]).intersection(cast)
-        L = Point(p).distance(hit) if not hit.is_empty else Point(p).distance(cast)
-        if hit.is_empty:
-            q = shapely.shortest_line(Point(p), cast).coords[1]
-            v = ((q[0] - p[0]) / L, (q[1] - p[1]) / L)
-        out.append((p, (p[0] + v[0] * L, p[1] + v[1] * L), "MS1"))
-        k = (p[0] + v[0] * L * .5, p[1] + v[1] * L * .5)
-        for d in (-b, b):
-            t = w["line"].interpolate(min(max(s + d, r["s0"]), r["s1"]))
-            out.append(((t.x, t.y), k, "KS1"))
+def _cut_lines(site, o, cut):
+    """Top edge of the cut of one floor level: the outline of its extent, less the lower edge and the wall face."""
+    if "lines" in cut: return cut["lines"]
+    low = [c["area"].buffer(.3) for c in o.cuts if c["fl"] < cut["fl"]]      # a shared line belongs to the deeper cut
+    keep = cut["area"].boundary.difference(unary_union([cut["toe"].buffer(.3)] + low))
+    if o.walls: keep = keep.difference(unary_union([w["line"].buffer(.45) for w in o.walls]))
+    g = shapely.ops.linemerge(keep) if keep.geom_type == "MultiLineString" else keep
+    cut["lines"] = [l for l in getattr(g, "geoms", [g]) if l.geom_type == "LineString" and l.length > .5]
+    return cut["lines"]
+
+
+def cut_points(o):
+    """Setting-out points of each cut extent: [(cut, [(number, x, y)])]. Number is the level index and a count."""
+    out, seen = [], []
+    for i, c in enumerate(o.cuts):
+        pts = [q for p in sorted(_polys(c["area"], 5), key=lambda p: -p.area) for q in list(p.exterior.simplify(.5).coords)[:-1]]
+        new = [q for q in pts if all(math.dist(q, z) > .8 for z in seen)]      # a corner shared with a deeper cut is listed there
+        seen += new
+        out.append((c, [(f"{'PQRSTUVW'[i]}{n}", x, y) for n, (x, y) in enumerate(new, 1)]))
     return out
 
 
-def plan(M, site, o, stage=2, detail=True, off=(0, 0)):
-    """stage 1, 2 or 3; off moves a copy of the plan within model space."""
+def cut_rows(site, o):
+    rows = [["Cut", "F.E.L. (mPD)", "Pile cap / floor", "Cut up to (mPD)", "Slope on plan, max. (m)", "Extent (m2)"]]
+    for i, c in enumerate(o.cuts):
+        for p in c["parts"]:
+            q = [a.interpolate(d) for l in _cut_lines(site, o, dict(fl=c["fl"], toe=c["toe"], area=p["area"])) for a in [l] for d in np.arange(0, l.length, .5)]
+            z = [S.crest_level(site, c, a.x, a.y) for a in q]
+            tops = [lv(u) for u in c["up"] if any(abs(v - u) < .06 for v in z)]
+            rows.append(["PQRSTUVW"[i], lv(c["fl"]), ", ".join(p["names"]) or "Level strip at the wall", " / ".join(tops) or "Wall", f"{max([a.distance(c['toe']) for a in q] or [0]):.2f}", f"{p['area'].area:.0f}"])
+    return rows
+
+
+def plan(M, site, o, stage=2, detail=True, off=(0, 0), cuts=False):
+    """cuts shades and labels the cut extent of each floor level. stage 1, 2 or 3; off moves a copy of the plan within model space."""
     T = lambda g: shapely.affinity.translate(g, *off)
     sh = lambda g, *a, **k: M.shape(T(g), *a, **k)
     tx = lambda x, y, *a, **k: M.text(x + off[0], y + off[1], *a, **k)
@@ -83,6 +95,18 @@ def plan(M, site, o, stage=2, detail=True, off=(0, 0)):
             if a > 90 or a <= -90: a += 180
             tx(i.x - 2 * M.k * math.sin(math.radians(a)), i.y + 2 * M.k * math.cos(math.radians(a)), u["name"], 1.8, rot=a, layer="ELS-UTILITY")
     sh(o.crest, "ELS-CUT")
+    if stage < 3:
+        for i, c in enumerate(o.cuts):
+            col = CUTCOL[i % len(CUTCOL)]
+            if cuts: M.hatch(T(c["area"].difference(c["toe"])), "ELS-CUT", "ANSI31" if i % 2 else "ANSI37", 4, col)
+            for l in _cut_lines(site, o, c):
+                sh(l, "ELS-CUT", color=col, lineweight=35)
+                # slope ticks from the top edge towards the floor
+                for n in range(int(l.length / (4 * M.k))):
+                    a = l.interpolate(n * 4 * M.k)
+                    b = shapely.shortest_line(a, c["toe"]).coords[1]
+                    f = .5 if n % 2 else .22
+                    if a.distance(Point(b)) > .5: M.poly([(a.x + off[0], a.y + off[1]), (a.x + (b[0] - a.x) * f + off[0], a.y + (b[1] - a.y) * f + off[1])], "ELS-CUT", lineweight=13, color=col)
     lev = _cap_levels(site)
     zones = unary_union([r["zone"] for r in o.runs if "zone" in r] or [Polygon()])
     for c, g in lev:
@@ -90,8 +114,9 @@ def plan(M, site, o, stage=2, detail=True, off=(0, 0)):
         sh(g, "ELS-CAP", lineweight=35 if c["top"] else 18, color=5 if c["top"] else 8)
     if stage < 3:
         caps = unary_union([g for c, g in lev if c["top"]])
-        if stage == 1:
-            M.hatch(T(caps.difference(zones)), "ELS-CAP", "ANSI31", 6, 5)
+        if cuts: pass
+        elif stage == 1:
+            M.hatch(T(o.cast), "ELS-CAP", "ANSI31", 6, 5)
             M.hatch(T(zones.intersection(o.crest)), "ELS-CUT", "ANSI37", 4, 30)
         elif not detail:
             M.hatch(T(caps), "ELS-CAP", "ANSI31", 6, 5)
@@ -103,16 +128,6 @@ def plan(M, site, o, stage=2, detail=True, off=(0, 0)):
             tx(q[0], q[1], lv(c["fl"]), mm)
             w = draw.width(lv(c["fl"]), mm) * M.k * .62 + 1 * M.k
             M.m.add_ellipse((q[0] + off[0], q[1] + off[1]), (w, 0), .5, dxfattribs={"layer": "ELS-DIM"})
-        out = o.crest.buffer(0)
-        # slope ticks from the crest down
-        for p in _polys(out, 5):
-            L = p.exterior.length
-            for i in range(int(L / (4 * M.k))):
-                a = p.exterior.interpolate(i * 4 * M.k)
-                if any(a.distance(w["line"]) < .4 for w in o.walls): continue
-                b = shapely.shortest_line(a, site.fel).coords[1]
-                f = .5 if i % 2 else .22
-                if a.distance(Point(b)) > .5: M.poly([(a.x + off[0], a.y + off[1]), (a.x + (b[0] - a.x) * f + off[0], a.y + (b[1] - a.y) * f + off[1])], "ELS-CUT", lineweight=13)
     else:
         caps = unary_union([g for c, g in lev if c["top"]])
         M.hatch(T(o.crest.difference(caps)), "ELS-GROUND", "DOTS", 5, 32)
@@ -128,8 +143,15 @@ def plan(M, site, o, stage=2, detail=True, off=(0, 0)):
         for w in o.walls:
             for r in w["runs"]:
                 M.poly(list(T(r["line"]).coords), "ELS-WALL", color=WALLCOL[site.layers(r["type"])], const_width=.8 * M.k)
-                if stage == 2 and "zone" in r:
-                    for a, b, k in _struts(site, o, r, w): M.poly([(a[0] + off[0], a[1] + off[1]), (b[0] + off[0], b[1] + off[1])], "ELS-STRUT", lineweight=40 if k == "MS1" else 25)
+        if stage == 2:
+            for t in o.struts:
+                for n, (a, b, k) in enumerate(t["members"]): M.poly([(a[0] + off[0], a[1] + off[1]), (b[0] + off[0], b[1] + off[1])], "ELS-STRUT", lineweight=25 if n else 50)
+                if detail:
+                    a, b, _ = t["members"][0]
+                    L = math.dist(a, b) / (2.4 if t["kind"] == "DS" else 1)
+                    M.text(b[0] + (b[0] - a[0]) / L * 2.2 * M.k, b[1] + (b[1] - a[1]) / L * 2.4 * M.k, t["id"], 1.6, layer="ELS-STRUT")
+            # face of the cap cast in stage 1, which the struts bear on
+            if o.struts: sh(o.cast.boundary.intersection(unary_union([r["zone"] for r in o.runs if "zone" in r]).buffer(1)).difference(unary_union([c["poly"] for c in site.caps if c["top"]]).boundary.buffer(.05)), "ELS-CAP", linetype="DASHED", ltscale=2)
     if not detail: return
     for w in o.walls:
         for i, (n, s) in enumerate(w["pts"]):
@@ -277,7 +299,7 @@ def section(M, site, o, s, ox, oy):
             marks.append((a, f"WALL ({r['from']}-{r['to']})"))
             if "zone" in r:
                 c = np.nonzero((top >= site.d["strut_level"]))[0]
-                c = [j for j in c if not r["zone"].intersects(pts[j]) and abs(ss[j] - a) < 14]
+                c = [j for j in c if o.cast.intersects(pts[j]) and abs(ss[j] - a) < 14]
                 if c:
                     j = min(c, key=lambda j: abs(ss[j] - a))
                     M.poly([P(a, site.d["strut_level"]), P(ss[j], site.d["strut_level"])], "ELS-STRUT", const_width=.8 * k)
@@ -310,7 +332,7 @@ def stage_text(site, o):
     a.append("Cast the pile caps" + (" outside the berms." if zone else "."))
     b = []
     if zone:
-        b += [f"Fix waling W1 and struts at {lv(d['strut_level'], 2)}, bearing on the cast pile cap.", "Remove the berms and dig to the F.E.L. at the wall.", "Cast the rest of the pile cap."]
+        b += [f"Fix waling W1 and struts at {lv(d['strut_level'], 2)}, bearing on the cast pile cap." + (" At a turning corner fix the diagonal strut DS first, against the chamfer left in the cap." if any(t["kind"] == "DS" for t in o.struts) else ""), "Remove the berms and dig to the F.E.L. at the wall.", "Cast the rest of the pile cap."]
     else: b.append("No struts. Complete the caps and podium foundations, starting at the lowest floor.")
     c = [f"Backfill in compacted layers not thicker than 300 mm, bringing both sides of a cap up together."]
     if zone: c += [f"Stop at {lv(d['berm_level'], 2)} in front of the strutted wall. Remove the struts and waling only when the fill there is complete."]
@@ -325,7 +347,7 @@ def build(site, out):
     fos = S.slopes(site)
     d = site.d
     pre = d.get("drawing_prefix", "ELS")
-    meta = dict(project=d.get("project", ""), address=d.get("address", ""), date=d.get("date", ""))
+    meta = dict(project=d.get("project", ""), address=d.get("address", ""), date=d.get("date", ""), rev=d.get("revision", "-"), rev_note=d.get("revision_note", "First draft for review"))
     os.makedirs(out, exist_ok=True)
     files, pdfs = [], []
     cases = [c["name"] for c in d["soil_cases"]]
@@ -388,7 +410,7 @@ def build(site, out):
                 M.text(x + (q[1][0] - q[0][0]) / L * 2.4 * M.k, y + (q[1][1] - q[0][1]) / L * 2.4 * M.k, str(i), 1.6, layer="ELS-CUT")
         sh.view(22, 62, vw, vh, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, sc)
         sh.view_title(28, 48, f"OPTION {o.key}: {o.title.upper()}", sc)
-        sh.text(28, 30, "Brown: open cut. Magenta: wall without struts. Blue: strutted wall. Red hatch: cut outside the site boundary. Small numbers: crest points.", 2.3)
+        sh.text(28, 30, "Thick lines with ticks: top of the open cut from each floor level (see the open cut sheet). Magenta: wall without struts. Blue: strutted wall. Red hatch: cut outside the site boundary. Small numbers: crest points.", 2.3)
         x, y = 426, 572
         sh.head(x, y, f"STATUS: {o.status.upper()}", 4)
         y -= 6
@@ -396,7 +418,10 @@ def build(site, out):
         z = [r for r in o.runs if "zone" in r]
         if z:
             m = max(z, key=lambda r: r["N"])
-            y = sh.para(x, y, 290, [f"Type {m['type']}: one strut layer at {lv(d['strut_level'], 2)}, main struts MS1 {m['strut']} at about {site.q['main_strut_spacing']:g} m, waling W1 {m['waling']}, design strut force {m['N']} kN."], 2.3, False) - 4
+            rows = [["Strut", "Where", "Wall carried (m)", "Length (m)", "Force (kN)", "Section"]] + [[t["id"], ("Corner " if t["kind"] == "DS" else "") + t["at"], f"{t['takes']:.1f}", f"{t['L']:.1f}", f"{t['N']:.0f}", t["section"]] for t in o.struts]
+            y = sh.table(x, y, [18, 40, 34, 26, 26, 48], rows, 2, f"STRUTS AT {lv(d['strut_level'], 2)}, WALING W1 {m['waling']}") - 6
+            if any(t["kind"] == "DS" for t in o.struts):
+                y = sh.para(x, y, 285, ["DS is a diagonal corner strut on a chamfer of the partial cap; it replaces square struts at the turning corner so that none cross. The waling is continuous round the corner and carries the out-of-balance thrust."], 2.2, False) - 4
         if o.walls:
             q = [(nm, *S._normal(w["line"], s, 1)[0]) for w in o.walls for nm, s in w["pts"]]
             h = (len(q) + 1) // 2
@@ -409,7 +434,30 @@ def build(site, out):
         bad = [r for r in fos if r[1] < calc.SLOPE_FOS[int(site.p["consequence_category"])]]
         notes = [f"The {site.a:g} degree slope down to {lv(r[0])} has FoS {r[1]:.2f} with the design soil, below the target. Step or flatten it when the soil data is known." for r in bad] + basis
         if y > 90: sh.head(x, y, "NOTES"); sh.para(x, y - 8, 285, notes, 2.3)
-        # 2 elevations
+        # 2 open cut extent of each level
+        sh = sheet("OPEN CUT EXTENT AT EACH PILE CAP LEVEL", f"1:{sc}")
+        M = draw.Model(doc, sc)
+        off = (0, 400)
+        plan(M, site, o, 2, False, off, True)
+        cut = cut_points(o)
+        for i, (c, q) in enumerate(cut):
+            for nm, px, py in q:
+                M.m.add_circle((px, py + 400), .5 * M.k, {"layer": "ELS-CUT", "color": CUTCOL[i % len(CUTCOL)]})
+                e = shapely.shortest_line(c["toe"], Point(px, py)).coords
+                L = math.dist(*e)
+                w = ((e[1][0] - e[0][0]) / L, (e[1][1] - e[0][1]) / L) if L > .05 else (.7, .7)
+                M.text(px + w[0] * 2 * M.k, py + 400 + w[1] * 2 * M.k, nm, 1.6, layer="ELS-CUT")
+        sh.view(22, 62, vw, vh, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 400, sc)
+        sh.view_title(28, 48, f"OPTION {o.key}: OPEN CUT FROM EACH FLOOR LEVEL", sc)
+        sh.text(28, 30, "Green, violet, brown: cut from the lowest (P), next (Q) and highest (R) floor level. White: flat floor at the F.E.L. shown. Ticks point down the slope.", 2.3)
+        x, y = 426, 572
+        y = sh.table(x, y, [14, 32, 98, 56, 52, 36], cut_rows(site, o), 2, f"OPEN CUT EXTENT OF EACH PILE CAP LEVEL, {site.a:g} DEGREE SLOPES") - 6
+        y = sh.para(x, y, 285, ["Each cut starts at the edge of its own floor and rises to the next floor, or to the platform. Slope on plan = (top level - F.E.L.) / tan " + f"{site.a:g}: " + "; ".join(f"{lv(c['fl'])} to {lv(u)} {(u - c['fl']) / site.t:.2f} m" for c, _ in cut for u in c["up"]) + "."], 2.2, False) - 6
+        allp = [(nm, f"{px:.1f}", f"{py:.1f}") for _, q in cut for nm, px, py in q]
+        k = 4
+        h = math.ceil(len(allp) / k)
+        sh.table(x, y, [14, 29, 29] * k, [["Point", "Easting", "Northing"] * k] + [[v for j in range(k) for v in (allp[i + j * h] if i + j * h < len(allp) else ("", "", ""))] for i in range(h)], 2, "SETTING-OUT POINTS OF EACH CUT EXTENT (LETTER = CUT; SHARED CORNERS ARE LISTED WITH THE DEEPER CUT)")
+        # 3 elevations
         if o.walls:
             tall = lambda s: sum((site.egl - min(r["toe"] for r in w["runs"])) * 1000 / s + 64 for w in o.walls)
             sc = next(s for s in draw.SCALES if max(w["line"].length for w in o.walls) * 1000 / s < 590 and tall(s) < 525)
@@ -428,7 +476,7 @@ def build(site, out):
                 y -= 22
                 oy -= 60
             sh.text(28, y - 2, "Red line: F.E.L. profile 0.3 m in front of the wall. Levels in the strip under each elevation are read at the setting-out points.", 2.5)
-        # 3 sections
+        # 4 sections
         if site.sec:
             sc = 250
             sh = sheet("SECTIONS: F.E.L. PROFILE, TOE LEVEL AND BACKFILL", f"1:{sc}")
@@ -456,7 +504,7 @@ def build(site, out):
                     x += s["w"] + 4; oy -= 60
                 y -= 17
             sh.para(30, y - 4, 660, ["Red: F.E.L. profile. Green dashes: stage 1 profile with the berm. Blue hatch: pile cap concrete. Dots: compacted backfill. Podium foundations are not drawn in section."], 2.5, False)
-        # 4 stages
+        # 5 stages
         sc = next(s for s in draw.SCALES + [1250, 1500, 2000] if (b[2] - b[0] + 6) * 1000 / s <= 226 and (b[3] - b[1] + 6) * 1000 / s <= 300)
         sh = sheet("CONSTRUCTION AND BACKFILLING STAGES", f"1:{sc}")
         M = draw.Model(doc, sc)
@@ -480,7 +528,7 @@ def build(site, out):
     pdf = os.path.join(out, f"{pre}_options.pdf")
     book.save(pdf, garbage=4, deflate=True)
     with open(os.path.join(out, f"{pre}_results.json"), "w") as f:
-        json.dump(dict(slopes=fos, options=[dict(key=o.key, status=o.status, length=o.length, steel=o.steel, excavation=o.vol, backfill=o.fill, concrete=o.concrete, land=o.land, utilities=o.utils, crest=crest_points(o),
+        json.dump(dict(slopes=fos, options=[dict(key=o.key, status=o.status, length=o.length, steel=o.steel, excavation=o.vol, backfill=o.fill, concrete=o.concrete, land=o.land, utilities=o.utils, crest=crest_points(o), struts=o.struts, cuts=[dict(fl=c["fl"], points=q) for c, q in cut_points(o)], cut_table=cut_rows(site, o),
                                                  runs=[{k: v for k, v in r.items() if k not in ("line", "zone")} for r in o.runs]) for o in opts]), f, indent=1, default=float)
     return opts, files, pdf
 

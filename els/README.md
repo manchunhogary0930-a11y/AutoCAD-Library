@@ -46,12 +46,14 @@ This part writes DXF, PDF and JSON, with a wall schedule on the sheets. It uses 
 
 ### Toe levels, F.E.L. profile and stages: `els_stage.py`
 
-For a site with several excavation levels on one platform level. Each option gets four A1 sheets: layout with wall setting-out points, toe levels and crest coordinates; wall elevations with the F.E.L. profile; sections; and the stages with volumes, including backfilling.
+For a site with several excavation levels on one platform level. Each option gets up to five A1 sheets: layout with wall setting-out points, toe levels, strut schedule and crest coordinates; the open cut extent of every floor level, with its area and setting-out points; wall elevations with the F.E.L. profile; sections; and the stages with volumes, including backfilling.
 
 - **A** puts a wall on every side where the slope would leave the site, **B** has no wall, **C** uses land marked `agreed` for the open cut and a wall elsewhere.
 - `wall_line` fixes a wall alignment by named points, with the wall type of each length. Other walls follow the excavation outline.
 - Each length between two points gets its own toe level. A lower floor or slope in front of the wall reduces the passive resistance in proportion to its distance within the passive wedge. This is an approximation.
 - A strutted type is dug in two steps: a berm from `berm_level` stays until the cap behind it is cast, then struts at `strut_level` bear on the cap.
+- Where a strutted wall turns a corner round the cap, a diagonal strut (DS) on a chamfer of the partial cap replaces the square struts near the corner. An option with struts closer than 0.5 m to each other, or crossing a wall, is not marked feasible.
+- The open cut is worked out for each floor level: from its own edge up to the next floor, or to the platform. Each point belongs to one cut only.
 - `soil_cases` lists the design soil first, then others to show how far the toe would move.
 
 `sample_stage.json` shows the input.

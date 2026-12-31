@@ -9,6 +9,7 @@ import unittest
 import els
 import els_calc as c
 import els_site
+from shapely.geometry import Point
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = json.load(open(os.path.join(HERE, "sample_site.json")))
@@ -254,6 +255,42 @@ class Stages(unittest.TestCase):
         self.assertAlmostEqual(o.vol, dig, delta=.02 * dig); self.assertAlmostEqual(o.concrete, 200, delta=4)
         self.assertAlmostEqual(o.fill, dig - 200 - 50, delta=.03 * dig)
 
+    def test_struts_at_a_turning_corner(self):
+        d = json.loads(json.dumps(self.d))
+        base = next(o for o in self.S.make(self.S.Plan(d)) if o.key == "A")
+        self.assertEqual(base.clash, [])
+        # cap 3 m from two sides of the boundary, so a strutted wall turns through 90 degrees round its corner
+        x0, y0, x1, y1 = self.S.Plan(d).b.bounds
+        d["site_boundary"] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+        d["pile_caps"] = [dict(d["pile_caps"][0], polygon=[[x0 + 3, y0 + 3], [x0 + 28, y0 + 3], [x0 + 28, y0 + 25], [x0 + 3, y0 + 25]])]
+        for k in ("land", "wall_line", "sections"): d.pop(k, None)
+        o = next(o for o in self.S.make(self.S.Plan(d)) if o.key == "A")
+        ds = [t for t in o.struts if t["kind"] == "DS"]
+        self.assertGreaterEqual(len(ds), 1); self.assertEqual(o.clash, [])
+        self.assertGreater(len(o.struts), 4)
+        for t in o.struts:
+            self.assertLess(o.cast.distance(Point(t["members"][0][1])), .05)      # bears on concrete already cast
+            for z in (r["zone"] for r in o.runs if "zone" in r): self.assertFalse(z.buffer(-.3).contains(Point(t["members"][0][1])))
+        # square struts pushed into the corner are reported
+        a, b = o.struts[-1]["members"][0][:2]
+        o.struts.append(dict(id="X", members=[((a[0] - 2, a[1] - 2), (b[0] + 2, b[1] + 2), "MS")]))
+        self.assertTrue(self.S.clashes(o))
+
+    def test_cut_extent_of_each_level(self):
+        d = json.loads(json.dumps(self.d))
+        sq = lambda a, b: [[a, a], [b, a], [b, b], [a, b]]
+        d.update(site_boundary=sq(0, 70), pile_caps=[dict(name="POD", formation_level=7.0, polygon=sq(20, 50)), dict(name="CAP", formation_level=5.0, top=8.0, backfill=8.5, polygon=sq(26, 44)), dict(name="PIT", formation_level=3.0, polygon=sq(32, 36))], wall_line=[])
+        s = self.S.Plan(d)
+        o = self.S.make(s)[1]
+        run = lambda h: h / math.tan(math.radians(30))
+        self.assertEqual([c["fl"] for c in o.cuts], [3.0, 5.0, 7.0])
+        for c, half, up in zip(o.cuts, (2, 9, 15), (2, 2, 2)):
+            area = (2 * half) ** 2 + 8 * half * run(up) + math.pi * run(up) ** 2
+            if c["fl"] > 3: area -= prev
+            self.assertAlmostEqual(c["area"].area, area, delta=.02 * area + 1)
+            prev = area + (prev if c["fl"] > 3 else 0)
+        self.assertAlmostEqual(sum(c["area"].area for c in o.cuts), o.crest.area, delta=.01 * o.crest.area)
+
     def test_bad_input(self):
         for k, v in (("groundwater_level", None), ("strut_level", None), ("ground_points", [[0, 0, 9], [1, 1, 8], [2, 0, 9]])):
             with self.assertRaises(ValueError): self.S.Plan(dict(self.d, **{k: v}))
@@ -267,9 +304,9 @@ class Stages(unittest.TestCase):
                 q = ezdxf.readfile(f)
                 self.assertFalse(q.audit().has_errors); n += len(q.layouts) - 1
             p = pymupdf.open(pdf)
-            self.assertEqual((len(files), len(p), n), (4, 12, 12))
+            self.assertEqual((len(files), len(p), n), (4, 15, 15))
             text = "".join(g.get_text() for g in p)
-            for w in ("TOE LEVEL", "CREST POINTS", "SECTION A", "STAGE 3: BACKFILL"): self.assertIn(w, text)
+            for w in ("TOE LEVEL", "CREST POINTS", "OPEN CUT EXTENT OF EACH PILE CAP LEVEL", "SECTION A", "STAGE 3: BACKFILL"): self.assertIn(w, text)
 
 
 class Output(unittest.TestCase):

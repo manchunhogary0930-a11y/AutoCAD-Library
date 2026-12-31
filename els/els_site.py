@@ -30,7 +30,7 @@ import els_draw as draw
 TYPES = [dict(type="B", max_height=3.0, layers=0), dict(type="A", max_height=4.5, layers=1), dict(type="C", max_height=6.0, layers=2)]
 COLOUR = {0: 6, 1: 5, 2: 30}
 STEP = 0.5
-KEYS = set("project address date drawing_prefix site_boundary pile_caps ground_points strata groundwater_depth surcharge wall_types "
+KEYS = set("project address date revision revision_note drawing_prefix site_boundary pile_caps ground_points strata groundwater_depth surcharge wall_types "
            "adjoining_land reference_walls parameters".split())
 PARAMS = dict(max_cut_angle=30.0, min_wall_height=0.5, strut_spacing=8.0, waling_span=3.0, strut_length=10.0, consequence_category=1)
 
