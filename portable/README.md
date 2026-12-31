@@ -6,8 +6,8 @@
 
 | File | Size | Needs | Pick it when |
 |---|---|---|---|
-| [`dist/PlanSync-Lite.exe`](dist/PlanSync-Lite.exe) | **1.5 MB** | .NET Framework 4.8, which comes with Windows 10 (since 2019 updates) and Windows 11 | Most PCs: small to download and email |
-| [`dist/PlanSync.exe`](dist/PlanSync.exe) | 67 MB | Nothing; it carries its own .NET 8 | Older or locked-down PCs where .NET Framework 4.8 is missing |
+| [`dist/PlanSync-Lite.exe`](dist/PlanSync-Lite.exe) | **3.6 MB** | .NET Framework 4.8, which comes with Windows 10 (since 2019 updates) and Windows 11 | Most PCs: small to download and email |
+| [`dist/PlanSync.exe`](dist/PlanSync.exe) | 66 MB | Nothing; it carries its own .NET 8 | Older or locked-down PCs where .NET Framework 4.8 is missing |
 
 Both are the same app, with the same window, menus and demo Revit. Both need the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 already have. Only one runs at a time: starting the other brings the open window forward.
 
@@ -16,6 +16,30 @@ Both are the same app, with the same window, menus and demo Revit. Both need the
 - **Send to Revit** is already connected to a **demo Revit** built into the app, so Create view, Open, Undo and Redo all work without Revit.
 - If Revit is running with the PlanSync add-in (see [`revit-addin/`](../revit-addin/README.md)), the app uses the real Revit instead. Pair once with the code Revit shows.
 - Opening the exe again brings the open window to the front. The app remembers its window size and position.
+
+### Opening PDF drawings
+
+Click **開啟 PDF 圖紙 Open PDF drawings** at the top of the sheet list, or drag a PDF onto the window. Each page becomes a sheet (P01, P02…) in the list, named from its largest title text (for example `G/F` and `PODIUM PLAN LAYOUT`). Then:
+- **‹ ›**, the list and search work as for the built-in sheets; the side-by-side and 4-pane layouts show the next page beside it.
+- Zoom and pan stay smooth: each page is drawn once, and a sharp render of just the part on screen follows when you stop moving.
+- **量度 Measure** gives distances in paper millimetres (on an A3 sheet, the full width reads 420 mm). Multiply by the drawing scale for real lengths.
+- **✕** next to the file name closes the set.
+
+The PDF is read inside the app and never uploaded. The PDF engine is Mozilla's [pdf.js](https://mozilla.github.io/pdf.js/) 6.5 (Apache-2.0), built into the exe with its JPEG 2000, JBIG2 and colour-profile decoders, so scanned and image-based drawing sets open too.
+
+**Measured with a real 11-page A3 GBP set** (4.5 MB, 157 JPEG 2000 and JPEG images; 1920×1080 window; 4-core 2.3 GHz Xeon, software rendering, no GPU):
+
+| Step | Time |
+|---|---|
+| Open the file, index all 11 pages and show page 1 | 0.8 s |
+| Show a page not seen before | 0.23–0.83 s (median 0.3 s) |
+| Next page after a second on the current one (pre-loaded) | 50–85 ms |
+| Sharp render after zooming (200–900 %) | 10–15 ms |
+| Pan and wheel-zoom | 60 fps, no frame over 17 ms |
+| 3D walk while a page renders | 60 fps; slowest frame 67 ms |
+| Memory | +350–400 MB with the whole set open; most of it is given back when you close the set |
+
+A PC with a GPU renders faster than this. Past about 650 % the detail is limited by the images inside the PDF (this set was scanned at 220 ppi), not by the app.
 
 ### Menus
 
@@ -78,7 +102,7 @@ Electron was the alternative. It would bundle its own browser (about 150 MB) and
 
 **Known limits.**
 - **Unsigned:** the exe isn't code-signed, so Windows SmartScreen says "Windows protected your PC". Choose *More info → Run anyway*. Signing needs a code-signing certificate.
-- **Size:** the full exe is about 67 MB, because WinForms can't be trimmed and it bundles the .NET 8 runtime. The Lite exe avoids that by using the .NET Framework 4.8 that is part of Windows. On a monitor with a different scale from the main one, the Lite window may look slightly soft (system DPI awareness).
+- **Size:** the full exe is about 66 MB, because WinForms can't be trimmed and it bundles the .NET 8 runtime. The Lite exe avoids that by using the .NET Framework 4.8 that is part of Windows. On a monitor with a different scale from the main one, the Lite window may look slightly soft (system DPI awareness).
 - **No WebView2 Runtime:** on PCs without it (rare: some Windows 10 LTSC or locked-down builds), the app offers Microsoft's download page or opens the app in the browser instead.
 - **Fonts:** the page asks Google Fonts for its typefaces. Offline, it falls back to system fonts.
 - **Sample data only:** the building is the prototype's built-in sample.

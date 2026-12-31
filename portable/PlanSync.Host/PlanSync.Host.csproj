@@ -8,4 +8,11 @@
     <ProjectReference Include="..\..\revit-addin\src\PlanSync.Bridge.Core\PlanSync.Bridge.Core.csproj" />
     <EmbeddedResource Include="..\..\prototype\index.html" LogicalName="PlanSync.index.html" />
   </ItemGroup>
+  <!-- pdf.js and its decoders, zipped into the exe and served under /vendor/. -->
+  <Target Name="ZipVendor" BeforeTargets="PrepareForBuild">
+    <ZipDirectory SourceDirectory="..\..\prototype\vendor" DestinationFile="$(BaseIntermediateOutputPath)vendor.zip" Overwrite="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(BaseIntermediateOutputPath)vendor.zip" LogicalName="PlanSync.vendor.zip" />
+    </ItemGroup>
+  </Target>
 </Project>

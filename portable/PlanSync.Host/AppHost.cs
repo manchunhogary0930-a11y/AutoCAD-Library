@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
@@ -90,7 +91,7 @@ namespace PlanSync.Host
             }
             else RealRevitExpected = true;
 
-            var web = new WebHost(BuildPage(BridgeUrl, _token));
+            var web = new WebHost(BuildPage(BridgeUrl, _token), LoadVendorFiles());
             try { web.Start(_options.PagePort); }
             catch (SocketException)
             {
@@ -145,6 +146,24 @@ namespace PlanSync.Host
                 + (token != null ? ",\"token\":\"" + token + "\"" : "") + "};</script>\n";
             var at = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
             return at < 0 ? config + html : html.Insert(at, config);
+        }
+
+        /// <summary>The bundled third-party files (pdf.js), from the zip embedded at build time, by served path.</summary>
+        public static Dictionary<string, byte[]> LoadVendorFiles()
+        {
+            var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            using var s = typeof(AppHost).Assembly.GetManifestResourceStream("PlanSync.vendor.zip");
+            if (s == null) return files;
+            using var zip = new ZipArchive(s, ZipArchiveMode.Read);
+            foreach (var e in zip.Entries)
+            {
+                if (e.FullName.EndsWith("/", StringComparison.Ordinal) || e.Length == 0) continue;
+                using var es = e.Open();
+                using var m = new MemoryStream((int)e.Length);
+                es.CopyTo(m);
+                files["/vendor/" + e.FullName.Replace('\\', '/')] = m.ToArray();
+            }
+            return files;
         }
 
         public void Dispose()

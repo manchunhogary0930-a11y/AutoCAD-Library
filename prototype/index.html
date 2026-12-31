@@ -115,6 +115,12 @@ legend{font-weight:600;margin-bottom:2px}
 .pf button{border:1px solid var(--line);background:var(--panel);border-radius:6px;min-height:32px;min-width:32px}
 .sheet{background:var(--soft);touch-action:none}
 .sheet svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.sheet canvas.pdfcv{position:absolute;inset:0;width:100%;height:100%;display:block}
+.pdfrow{margin:6px 0 2px}.pdfrow .btn{width:100%}
+.pdfinfo{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mute,#5b6475);margin:2px 0 4px}.pdfinfo[hidden]{display:none}
+.pdfinfo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.perf{margin-left:auto;font-size:11px;color:var(--mute,#5b6475);font-variant-numeric:tabular-nums;white-space:nowrap}
+body.dropping .work{outline:3px dashed #1240e0;outline-offset:-6px}
 .sheet.mark{cursor:crosshair}.sheet.meas{cursor:cell}.sheet.view{cursor:grab}
 
 /* 3d */
@@ -257,6 +263,8 @@ dialog td{white-space:normal;padding:6px 8px}
      <button id="t3d" role="tab">3D 視角 <em id="n3"></em></button>
     </div>
     <input id="q" type="search" placeholder="搜尋編號或名稱 Search" aria-label="搜尋 Search">
+    <div class="pdfrow"><button class="btn sm" id="pdfOpen" type="button">開啟 PDF 圖紙 Open PDF drawings</button><input type="file" id="pdfFile" accept="application/pdf,.pdf" hidden></div>
+    <div class="pdfinfo" id="pdfInfo" hidden><span id="pdfName"></span><button class="ib sm" id="pdfClose" type="button" aria-label="關閉 PDF Close PDF">✕</button></div>
     <ul class="list" id="list"></ul>
    </div>
    <div class="card">
@@ -289,10 +297,10 @@ dialog td{white-space:normal;padding:6px 8px}
      </div>
      <button class="ib" id="sMax" aria-label="放大窗格 Expand pane">⤢</button>
     </header>
-    <div class="pb sheet view" id="sBody"><svg id="sheet" viewBox="0 0 420 297" aria-label="圖紙 Sheet"></svg></div>
+    <div class="pb sheet view" id="sBody"><canvas class="pdfcv" id="sCv" hidden aria-hidden="true"></canvas><svg id="sheet" viewBox="0 0 420 297" aria-label="圖紙 Sheet"></svg></div>
     <footer class="pf">
      <button id="zOut" aria-label="縮小 Zoom out">−</button><span id="zPct">—</span><button id="zIn" aria-label="放大 Zoom in">+</button>
-     <button id="zFit">適合畫面 Fit</button><button id="z100">100%</button><span id="sHint"></span>
+     <button id="zFit">適合畫面 Fit</button><button id="z100">100%</button><span id="sHint"></span><span id="pdfPerf" class="perf"></span>
     </footer>
    </section>
 
@@ -350,7 +358,7 @@ dialog td{white-space:normal;padding:6px 8px}
 
    <section class="pane q" id="pSheet2" aria-label="第二張圖紙 Second sheet">
     <header class="ph"><span class="sn" id="s2No"></span><span class="st" id="s2Title"></span></header>
-    <div class="pb sheet view" id="s2Body"><svg id="sheet2" viewBox="0 0 420 297"></svg></div>
+    <div class="pb sheet view" id="s2Body"><canvas class="pdfcv" id="s2Cv" hidden aria-hidden="true"></canvas><svg id="sheet2" viewBox="0 0 420 297"></svg></div>
    </section>
    <section class="pane q" id="pInfo" aria-label="相機 Camera">
     <header class="ph"><span class="st"><b>相機屬性</b> Camera properties</span></header>
@@ -829,7 +837,7 @@ function camMarker(T,f,o){
 /* ---------------- sheet viewers ---------------- */
 function makeViewer(svg,body,onTap){
  const V={vb:[0,0,420,297]};
- const apply=()=>{svg.setAttribute('viewBox',V.vb.join(' '));if(V.onZoom)V.onZoom()};
+ const apply=()=>{svg.setAttribute('viewBox',V.vb.join(' '));if(V.onZoom)V.onZoom();V.layer?.paint()};
  V.fit=()=>{V.vb=[0,0,420,297];apply()};
  V.ptAt=(cx,cy)=>{const m=svg.getScreenCTM();if(!m)return null;const p=new DOMPoint(cx,cy).matrixTransform(m.inverse());return[p.x,p.y]};
  V.scale=()=>{const m=svg.getScreenCTM();return m?m.a:1};
@@ -855,9 +863,145 @@ function makeViewer(svg,body,onTap){
  V.mode='view';return V;
 }
 const SV=makeViewer($('#sheet'),$('#sBody'),p=>{if(!p)return;const sh=sheetById(S.sheet);
- if(S.sMode==='meas'){const T=sh.f?SHEET_T.floor:SHEET_T.site;if(!S.meas||S.meas.b){S.meas={sheet:sh.id,a:p,b:null,s:T.s}}else S.meas.b=p;drawSheetOv()}
+ if(S.sMode==='meas'){const T=sh.pdf?{s:1/pdfMmPerUnit(sh.pdf),unit:'mm'}:sh.f?SHEET_T.floor:SHEET_T.site;if(!S.meas||S.meas.b){S.meas={sheet:sh.id,a:p,b:null,s:T.s,unit:T.unit}}else S.meas.b=p;drawSheetOv()}
  else if(S.sMode==='view'&&sh.f&&S.cam.floor===sh.f&&S.cam.mode==='walk'){const T=SHEET_T.floor,x=(p[0]-T.ox)/T.s,y=BD-(p[1]-T.oy)/T.s;if(x>0&&x<BW&&y>0&&y<BD)walkTo(x,y)}});
 const SV2=makeViewer($('#sheet2'),$('#s2Body'));
+
+/* ---------------- PDF drawing sets (pdf.js) ---------------- */
+// Pages render once to a cached base image; pan and zoom repaint that instantly, and a sharp
+// render of just the visible part follows when the view settles. Everything stays on this PC.
+const PDFJS_VER='6.5.438',PDF_MAX_BASES=8;
+const PDF={lib:null,base:'',doc:null,task:null,name:'',size:0,gen:0,pages:new Map(),stats:{renders:[]}};
+window.__plansyncPdf=PDF; // read by the performance test
+async function pdfLib(){
+ if(PDF.lib)return PDF.lib;
+ // Served by PlanSync (desktop app or server): bundled copy. Opened as a plain file: public CDN.
+ const cdn=`https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VER}/`;
+ const bases=location.protocol.startsWith('http')?['vendor/pdfjs/',cdn]:[cdn];let err;
+ for(const b of bases){const base=new URL(b,location.href).href;
+  try{const lib=await import(base+'build/pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc=base+'build/pdf.worker.min.mjs';PDF.base=base;return PDF.lib=lib}catch(e){err=e}}
+ throw err||new Error('pdf.js');
+}
+// Sheet titles from the page text: the largest line is the sheet name (often the floor, "G/F");
+// the large line nearest to it is the subtitle. Letter-spaced title-block text ("P O D I U M")
+// is rejoined, and run-together words are split again with a short list of drawing words.
+const PDF_WORDS='TYPICAL FLOOR FLOORS PLAN PLANS PODIUM LAYOUT PART SITE ROOF LEVEL SECTION SECTIONS ELEVATION ELEVATIONS GROUND BASEMENT MEZZANINE UPPER LOWER DETAIL DETAILS KEY GENERAL BUILDING TOWER BLOCK CARPARK CAR PARK LOBBY TRANSFER REFUGE MAIN AREA SCHEDULE NOTES LEGEND LOCATION MASTER LANDSCAPE STRUCTURAL FOUNDATION PILE FRAMING ARCHITECTURAL DRAINAGE FIRE SERVICES AND OF THE'.split(' ');
+function pdfSegment(t){const out=[];let i=0;
+ while(i<t.length){const m=/^(\d*[A-Z]{0,2}\d*M?\/F)/.exec(t.slice(i));if(m){out.push(m[1]);i+=m[1].length;continue}
+  const w=PDF_WORDS.filter(w=>t.startsWith(w,i)).sort((x,y)=>y.length-x.length)[0];if(!w)return null;out.push(w);i+=w.length}
+ return out.join(' ')}
+function pdfTidyItem(t){t=t.replace(/\s+/g,' ').trim();const tok=t.split(' ');
+ if(tok.length>=3&&tok.every(x=>x.length<=3)){const j=tok.join('');return pdfSegment(j)??j}return t}
+async function pdfTitles(page){
+ try{const tc=await page.getTextContent(),lines=new Map();
+  for(const it of tc.items){if(!it.str||!it.str.trim())continue;
+   const h=Math.round(Math.hypot(it.transform[2],it.transform[3])*2)/2,y=Math.round(it.transform[5]/2)*2,k=h+'|'+y;
+   const l=lines.get(k)||{h,y,t:[]};l.t.push([it.transform[4],pdfTidyItem(it.str)]);lines.set(k,l)}
+  const L=[...lines.values()].map(l=>{l.t.sort((a,b)=>a[0]-b[0]);return{h:l.h,y:l.y,x:l.t[0][0],s:l.t.map(t=>t[1]).join(' ').replace(/\s*\/\s*/g,'/')}})
+   .filter(l=>l.s.length>1&&l.s.length<48&&/[A-Za-z0-9\u4e00-\u9fff]/.test(l.s));
+  if(!L.length)return['',''];
+  const T=L.reduce((a,b)=>b.h>a.h||(b.h===a.h&&b.y>a.y)?b:a);
+  const near=L.filter(l=>l!==T&&l.s!==T.s&&l.h>=T.h*.4).sort((a,b)=>Math.hypot(a.x-T.x,a.y-T.y)-Math.hypot(b.x-T.x,b.y-T.y))[0];
+  return[T.s,near?.s||'']}catch{return['','']}
+}
+async function openPdf(file){
+ if(!file)return;
+ if(!/\.pdf$/i.test(file.name)&&file.type!=='application/pdf'){toast('只支援 PDF 檔 Only PDF files can be opened');return}
+ const gen=++PDF.gen,t0=performance.now();
+ $('#pdfInfo').hidden=false;$('#pdfName').textContent='開啟中… Opening '+file.name;
+ try{
+  const lib=await pdfLib(),t1=performance.now(),data=new Uint8Array(await file.arrayBuffer());
+  const task=lib.getDocument({data,wasmUrl:PDF.base+'wasm/',standardFontDataUrl:PDF.base+'standard_fonts/',
+   cMapUrl:PDF.base+'cmaps/',cMapPacked:true,iccUrl:PDF.base+'iccs/',isEvalSupported:false,enableXfa:false});
+  const doc=await task.promise;
+  if(gen!==PDF.gen){task.destroy();return}
+  closePdf(true);PDF.doc=doc;PDF.task=task;PDF.name=file.name;PDF.size=file.size;
+  const t2=performance.now(),rows=[];
+  for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n),vp=page.getViewport({scale:1}),[a,b]=await pdfTitles(page);
+   PDF.pages.set(n,{page,w:vp.width,h:vp.height,base:null,baseP:null,used:0});
+   rows.push({id:'P'+String(n).padStart(2,'0'),zh:a||`第 ${n} 頁`,en:b||`Page ${n}`,f:null,v:null,pdf:n})}
+  if(gen!==PDF.gen)return;
+  SHEETS.push(...rows);
+  PDF.stats={renders:[],engineMs:t1-t0,parseMs:t2-t1,indexMs:performance.now()-t2,pages:doc.numPages,bytes:file.size};
+  $('#pdfName').textContent=`${file.name} · ${doc.numPages} 頁 pages`;$('#pdfName').title=file.name;
+  S.list='sheets';S.q='';$('#q').value='';selectSheet(rows[0].id);
+  toast(`已開啟 ${doc.numPages} 頁 Opened ${doc.numPages} pages · ${Math.round(performance.now()-t0)} ms`);
+ }catch(e){if(gen!==PDF.gen)return;$('#pdfInfo').hidden=!PDF.doc;if(PDF.doc)$('#pdfName').textContent=PDF.name;
+  toast('無法開啟此 PDF Could not open this PDF: '+(e&&e.message||e))}
+}
+function closePdf(reopening){
+ SL.show(0);SL2.show(0);
+ for(const P of PDF.pages.values())P.base?.bmp.close?.();
+ PDF.pages.clear();PDF.task?.destroy();PDF.task=null;PDF.doc=null;
+ for(let i=SHEETS.length-1;i>=0;i--)if(SHEETS[i].pdf)SHEETS.splice(i,1);
+ if(!reopening){$('#pdfInfo').hidden=true;$('#pdfPerf').textContent='';if(!sheetById(S.sheet))S.sheet='A101';drawSheet(true)}
+}
+const pdfRect=P=>{const s=Math.min(420/P.w,297/P.h);return{x:(420-P.w*s)/2,y:(297-P.h*s)/2,w:P.w*s,h:P.h*s,s}};
+const pdfMmPerUnit=n=>{const P=PDF.pages.get(n);return P?(P.w*25.4/72)/pdfRect(P).w:1};
+const isCancel=e=>e&&(e.name==='RenderingCancelledException'||/cancel/i.test(e.message||''));
+function pdfNote(kind,n,ms,px){PDF.stats.renders.push({kind,n,ms:Math.round(ms),px});
+ $('#pdfPerf').textContent=`${kind==='base'?'頁面 Page':'細節 Detail'} ${Math.round(ms)} ms`}
+function pdfBase(n,wantW){
+ const P=PDF.pages.get(n);if(!P)return Promise.resolve(null);P.used=performance.now();
+ if(P.base)return Promise.resolve(P.base);if(P.baseP)return P.baseP;
+ P.baseP=(async()=>{const t=performance.now(),scale=Math.min(wantW/P.w,4096/P.w,4096/P.h),vp=P.page.getViewport({scale});
+  const c=document.createElement('canvas');c.width=Math.ceil(vp.width);c.height=Math.ceil(vp.height);
+  try{await P.page.render({canvas:c,viewport:vp,background:'#fff'}).promise;
+   const bmp=await createImageBitmap(c);c.width=c.height=0;
+   if(!PDF.pages.has(n)){bmp.close();return null}
+   P.base={bmp,scale};pdfNote('base',n,performance.now()-t,bmp.width*bmp.height);
+   const all=[...PDF.pages.entries()].filter(([,q])=>q.base).sort((a,b)=>b[1].used-a[1].used);
+   for(const [,q] of all.slice(PDF_MAX_BASES)){q.base.bmp.close();q.base=null;q.baseP=null}
+   return P.base}catch(e){P.baseP=null;if(!isCancel(e))console.warn(e);return null}})();
+ return P.baseP;
+}
+function pdfLayer(V,body,cv){
+ const ctx=cv.getContext('2d');let n=0,detail=null,task=null,timer=0;
+ const L={get page(){return n}};
+ const geo=()=>{const r=body.getBoundingClientRect(),d=devicePixelRatio||1,W=Math.max(1,Math.round(r.width*d)),H=Math.max(1,Math.round(r.height*d)),
+  k=Math.min(W/V.vb[2],H/V.vb[3]);return{W,H,k,ox:(W-V.vb[2]*k)/2-V.vb[0]*k,oy:(H-V.vb[3]*k)/2-V.vb[1]*k}};
+ L.show=p=>{if(p===n&&(p===0||PDF.pages.has(p))){L.paint();return}n=p;detail=null;task?.cancel();task=null;
+  if(!n){cv.hidden=true;return}cv.hidden=false;const P=PDF.pages.get(n);if(!P)return;
+  const g=geo(),want=Math.max(1600,Math.min(4096,g.W*1.25));
+  pdfBase(n,want).then(()=>{L.paint();if(V===SV){const i=n;for(const m of [i+1,i-1])if(PDF.pages.has(m))setTimeout(()=>pdfBase(m,want),250)}});
+  L.paint()};
+ L.paint=()=>{if(!n||cv.hidden)return;const P=PDF.pages.get(n);if(!P)return;const g=geo();
+  if(cv.width!==g.W||cv.height!==g.H){cv.width=g.W;cv.height=g.H}
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,g.W,g.H);
+  const R=pdfRect(P),X=x=>g.ox+x*g.k,Y=y=>g.oy+y*g.k;
+  ctx.fillStyle='#fff';ctx.shadowColor='rgba(0,0,0,.18)';ctx.shadowBlur=8;ctx.fillRect(X(R.x),Y(R.y),R.w*g.k,R.h*g.k);ctx.shadowBlur=0;
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  if(P.base)ctx.drawImage(P.base.bmp,X(R.x),Y(R.y),R.w*g.k,R.h*g.k);
+  if(detail&&detail.n===n)ctx.drawImage(detail.bmp,X(detail.x),Y(detail.y),detail.w*g.k,detail.h*g.k);
+  // Sharper than the base can show? Render the visible part once the view settles.
+  const ppt=g.k*R.s;clearTimeout(timer);
+  if(P.base&&ppt>P.base.scale*1.15&&!(detail&&detail.n===n&&detail.ppt>=ppt*.95&&detail.covers(V.vb)))timer=setTimeout(()=>L.detail(),140)};
+ L.detail=async()=>{const P=PDF.pages.get(n);if(!P)return;const g=geo(),R=pdfRect(P),ppt=g.k*R.s;
+  const vx0=Math.max(R.x,V.vb[0]),vy0=Math.max(R.y,V.vb[1]),vx1=Math.min(R.x+R.w,V.vb[0]+V.vb[2]),vy1=Math.min(R.y+R.h,V.vb[1]+V.vb[3]);
+  if(vx1<=vx0||vy1<=vy0)return;
+  const px0=(vx0-R.x)/R.s,py0=(vy0-R.y)/R.s,pw=(vx1-vx0)/R.s,ph=(vy1-vy0)/R.s,
+   scale=Math.min(ppt,4096/pw,4096/ph,Math.sqrt(16e6/(pw*ph)));
+  const c=document.createElement('canvas');c.width=Math.ceil(pw*scale);c.height=Math.ceil(ph*scale);
+  task?.cancel();const my=task=P.page.render({canvas:c,viewport:P.page.getViewport({scale}),transform:[1,0,0,1,-px0*scale,-py0*scale],background:'#fff'});
+  const t=performance.now(),page=n;
+  try{await my.promise}catch(e){if(!isCancel(e))console.warn(e);return}
+  if(task!==my||page!==n)return;task=null;
+  const bmp=await createImageBitmap(c);c.width=c.height=0;detail?.bmp.close();
+  const dx=vx0,dy=vy0,dw=bmp.width/scale*R.s,dh=bmp.height/scale*R.s;
+  detail={n:page,bmp,x:dx,y:dy,w:dw,h:dh,ppt:scale,covers:vb=>vb[0]>=dx-.5&&vb[1]>=dy-.5&&vb[0]+vb[2]<=dx+dw+.5&&vb[1]+vb[3]<=dy+dh+.5||
+   (vb[0]<=R.x&&vb[1]<=R.y&&vb[0]+vb[2]>=R.x+R.w&&vb[1]+vb[3]>=R.y+R.h)};
+  pdfNote('detail',page,performance.now()-t,bmp.width*bmp.height);L.paint()};
+ new ResizeObserver(()=>L.paint()).observe(body);
+ return L;
+}
+const SL=pdfLayer(SV,$('#sBody'),$('#sCv')),SL2=pdfLayer(SV2,$('#s2Body'),$('#s2Cv'));SV.layer=SL;SV2.layer=SL2;
+$('#pdfOpen').onclick=()=>$('#pdfFile').click();
+$('#pdfFile').addEventListener('change',e=>{openPdf(e.target.files[0]);e.target.value=''});
+$('#pdfClose').onclick=()=>{PDF.gen++;closePdf(false)};
+const hasFiles=e=>[...(e.dataTransfer?.types||[])].includes('Files');
+addEventListener('dragover',e=>{if(!hasFiles(e))return;e.preventDefault();e.dataTransfer.dropEffect='copy';document.body.classList.add('dropping')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dropping')});
+addEventListener('drop',e=>{if(!hasFiles(e))return;e.preventDefault();document.body.classList.remove('dropping');openPdf(e.dataTransfer.files[0])});
 SV.onZoom=()=>{$('#zPct').textContent=Math.round(SV.scale()/3.7795*100)+'%'};
 let live=null;
 SV.onStroke=(pts,done)=>{
@@ -868,22 +1012,22 @@ SV.onStroke=(pts,done)=>{
 };
 function drawSheet(refit){
  const sh=sheetById(S.sheet);
- $('#sheet').innerHTML=sheetStatic(sh)+'<g id="sOv"></g>';
+ $('#sheet').innerHTML=(sh.pdf?'':sheetStatic(sh))+'<g id="sOv"></g>';SL.show(sh.pdf||0);
  $('#sNo').textContent=sh.id;$('#sTitle').textContent=`${sh.zh} ${sh.en}`;
  if(refit)SV.fit();drawSheetOv();SV.onZoom();
  const i=SHEETS.indexOf(sh),sh2=SHEETS[(i+1)%SHEETS.length];
- $('#sheet2').innerHTML=sheetStatic(sh2)+'<g id="s2Ov"></g>';$('#s2No').textContent=sh2.id;$('#s2Title').textContent=`${sh2.zh} ${sh2.en}`;
- drawMini();renderList();syncHeader();
+ $('#sheet2').innerHTML=(sh2.pdf?'':sheetStatic(sh2))+'<g id="s2Ov"></g>';SL2.show(sh2.pdf||0);$('#s2No').textContent=sh2.id;$('#s2Title').textContent=`${sh2.zh} ${sh2.en}`;
+ drawMini();renderList();syncHeader();listReveal();
 }
 function drawSheetOv(){
  const sh=sheetById(S.sheet),T=sh.f?SHEET_T.floor:SHEET_T.site,ov=$('#sOv');if(!ov)return;
- let g=S.sync?camMarker(T,sh.f,{len:sh.f?3:6,r:sh.f?1.8:1.6,sw:.6,label:true,fs:3.2}):'';
+ let g=S.sync&&!sh.pdf?camMarker(T,sh.f,{len:sh.f?3:6,r:sh.f?1.8:1.6,sw:.6,label:true,fs:3.2}):'';
  for(const m of marks[sh.id]||[])g+=`<path d="${m.d}" fill="none" stroke="#e0262b" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>`;
  if(live)g+=`<path d="M${live.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}" fill="none" stroke="#e0262b" stroke-width="1" stroke-linecap="round"/>`;
  const M=S.meas;if(M&&M.sheet===sh.id){g+=`<circle cx="${M.a[0]}" cy="${M.a[1]}" r="1.2" fill="#1240e0"/>`;
-  if(M.b){const d=Math.hypot(M.b[0]-M.a[0],M.b[1]-M.a[1])/M.s;g+=`<line x1="${M.a[0]}" y1="${M.a[1]}" x2="${M.b[0]}" y2="${M.b[1]}" stroke="#1240e0" stroke-width=".7"/><circle cx="${M.b[0]}" cy="${M.b[1]}" r="1.2" fill="#1240e0"/><text x="${(M.a[0]+M.b[0])/2}" y="${(M.a[1]+M.b[1])/2-2.5}" font-size="4.4" text-anchor="middle" fill="#1240e0" font-weight="600" stroke="#fff" stroke-width="1.2" paint-order="stroke">${d.toFixed(2)} m</text>`}}
+  if(M.b){const d=Math.hypot(M.b[0]-M.a[0],M.b[1]-M.a[1])/M.s;g+=`<line x1="${M.a[0]}" y1="${M.a[1]}" x2="${M.b[0]}" y2="${M.b[1]}" stroke="#1240e0" stroke-width=".7"/><circle cx="${M.b[0]}" cy="${M.b[1]}" r="1.2" fill="#1240e0"/><text x="${(M.a[0]+M.b[0])/2}" y="${(M.a[1]+M.b[1])/2-2.5}" font-size="4.4" text-anchor="middle" fill="#1240e0" font-weight="600" stroke="#fff" stroke-width="1.2" paint-order="stroke">${M.unit==='mm'?d.toFixed(1)+' mm':d.toFixed(2)+' m'}</text>`}}
  ov.innerHTML=g;
- const sh2=SHEETS[(SHEETS.indexOf(sh)+1)%SHEETS.length],o2=$('#s2Ov');if(o2)o2.innerHTML=S.sync?camMarker(sh2.f?SHEET_T.floor:SHEET_T.site,sh2.f,{len:sh2.f?3:6,r:1.8,sw:.6,label:false,fs:3}):'';
+ const sh2=SHEETS[(SHEETS.indexOf(sh)+1)%SHEETS.length],o2=$('#s2Ov');if(o2)o2.innerHTML=S.sync&&!sh2.pdf?camMarker(sh2.f?SHEET_T.floor:SHEET_T.site,sh2.f,{len:sh2.f?3:6,r:1.8,sw:.6,label:false,fs:3}):'';
  $('#sHint').textContent=S.sMode==='mark'?'拖曳畫線 Drag to draw':S.sMode==='meas'?(M&&M.sheet===sh.id&&!M.b?'點第二點 Click the second point':'點兩點量度 Click two points'):(sh.f&&S.cam.mode==='walk'&&S.cam.floor===sh.f?'點圖面走到該處 Click the plan to walk there':'');
 }
 function drawMini(){
@@ -909,6 +1053,9 @@ function renderList(){
   L.className='list vcards';L.innerHTML=rows.map(v=>`<li><button data-v="${v.id}" class="${v.id===S.view?'on':''}">${thumbs[v.id]||v.thumb?`<img alt="" src="${thumbs[v.id]||v.thumb}">`:'<span class="ph0"></span>'}<span class="cap"><b>${esc(v.name)}</b><span>${v.user?'<span class="new">新 New</span>':esc(v.zh)}</span></span></button></li>`).join('')||'<li><small>沒有符合的視角 No matching views</small></li>';
  }
 }
+// Scroll only the list (not the page) so the current sheet stays visible.
+function listReveal(){const L=$('#list'),b=L.querySelector('.on');if(!b)return;const r=b.getBoundingClientRect(),l=L.getBoundingClientRect();
+ if(r.top<l.top)L.scrollTop+=r.top-l.top;else if(r.bottom>l.bottom)L.scrollTop+=r.bottom-l.bottom}
 $('#list').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.s)selectSheet(b.dataset.s);else if(b.dataset.v)loadView(b.dataset.v)});
 function selectSheet(id){S.sheet=id;S.meas=null;drawSheet(true);const sh=sheetById(id);

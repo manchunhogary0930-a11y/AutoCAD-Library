@@ -50,10 +50,17 @@ jobs:
             # The window title comes from the page's <title>, so this proves WebView2 loaded the app.
             $window = $p.MainWindowTitle -like 'PlanSync drawings*'
           }
-          Write-Host "${exe}: page served $page, window title '$($p.MainWindowTitle)'"
+          # The PDF engine (pdf.js) and its JPEG 2000 decoder are served from inside the exe.
+          $pdf = $false
+          try {
+            $js = Invoke-WebRequest http://127.0.0.1:47810/vendor/pdfjs/build/pdf.min.mjs -UseBasicParsing
+            $wasm = Invoke-WebRequest http://127.0.0.1:47810/vendor/pdfjs/wasm/openjpeg.wasm -UseBasicParsing
+            $pdf = $js.StatusCode -eq 200 -and $js.RawContentLength -gt 400000 -and $wasm.Headers['Content-Type'] -eq 'application/wasm'
+          } catch { }
+          Write-Host "${exe}: page served $page, PDF engine served $pdf, window title '$($p.MainWindowTitle)'"
           Stop-Process -Id $p.Id -Force
           Start-Sleep -Seconds 2
-          return ($page -and $window)
+          return ($page -and $window -and $pdf)
           }
           $full = Test-App out/PlanSync.exe
           $lite = Test-App lite/PlanSync-Lite.exe

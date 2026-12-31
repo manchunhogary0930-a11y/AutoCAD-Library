@@ -24,6 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="System.IO.Compression" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" />
 
     <!-- One assembly: the desktop app, the host and the Revit bridge are compiled in. -->
@@ -45,6 +46,13 @@
   <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
     <ItemGroup>
       <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+  <!-- pdf.js and its decoders, zipped into the exe and served under /vendor/. -->
+  <Target Name="ZipVendor" BeforeTargets="PrepareForBuild">
+    <ZipDirectory SourceDirectory="..\..\prototype\vendor" DestinationFile="$(BaseIntermediateOutputPath)vendor.zip" Overwrite="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(BaseIntermediateOutputPath)vendor.zip" LogicalName="PlanSync.vendor.zip" />
     </ItemGroup>
   </Target>
 </Project>

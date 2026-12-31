@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -19,10 +20,17 @@ namespace PlanSync.Host
         public const string HealthText = "PlanSync Portable";
 
         private readonly byte[] _page;
+        private readonly IReadOnlyDictionary<string, byte[]> _files;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private TcpListener? _listener;
 
-        public WebHost(string html) => _page = Encoding.UTF8.GetBytes(html);
+        /// <param name="html">The app page.</param>
+        /// <param name="files">Read-only files served under their path, such as "/vendor/pdfjs/build/pdf.min.mjs".</param>
+        public WebHost(string html, IReadOnlyDictionary<string, byte[]>? files = null)
+        {
+            _page = Encoding.UTF8.GetBytes(html);
+            _files = files ?? new Dictionary<string, byte[]>();
+        }
 
         public int Port { get; private set; }
         public string Url => $"http://127.0.0.1:{Port}/";
@@ -88,7 +96,10 @@ namespace PlanSync.Host
                             await WriteAsync(stream, 204, "No Content", null, Array.Empty<byte>(), true, ct).ConfigureAwait(false);
                             break;
                         default:
-                            await TextAsync(stream, 404, "Not Found", "Not found", ct).ConfigureAwait(false);
+                            if (_files.TryGetValue(path, out var file))
+                                await WriteAsync(stream, 200, "OK", ContentType(path), file, isHead, ct, "Cache-Control-Vendor: 1\r\n").ConfigureAwait(false);
+                            else
+                                await TextAsync(stream, 404, "Not Found", "Not found", ct).ConfigureAwait(false);
                             break;
                     }
                 }
@@ -96,6 +107,19 @@ namespace PlanSync.Host
                 {
                     // Browser went away or was too slow; nothing to do.
                 }
+            }
+        }
+
+        private static string ContentType(string path)
+        {
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            switch (ext)
+            {
+                case ".mjs": case ".js": return "text/javascript; charset=utf-8";
+                case ".wasm": return "application/wasm";
+                case ".json": return "application/json";
+                case ".txt": return "text/plain; charset=utf-8";
+                case ".icc": case ".bcmap": case ".pfb": case ".ttf": default: return "application/octet-stream";
             }
         }
 
@@ -108,7 +132,9 @@ namespace PlanSync.Host
             sb.Append("HTTP/1.1 ").Append(status).Append(' ').Append(reason).Append("\r\n");
             if (type != null) sb.Append("Content-Type: ").Append(type).Append("\r\n");
             sb.Append("Content-Length: ").Append(status == 204 ? 0 : body.Length).Append("\r\n");
-            sb.Append("Cache-Control: no-store\r\n");
+            var vendor = extraHeaders.StartsWith("Cache-Control-Vendor", StringComparison.Ordinal);
+            if (vendor) extraHeaders = "";
+            sb.Append(vendor ? "Cache-Control: max-age=86400\r\n" : "Cache-Control: no-store\r\n");
             sb.Append("X-Content-Type-Options: nosniff\r\n");
             sb.Append("X-Frame-Options: DENY\r\n");
             sb.Append("Referrer-Policy: no-referrer\r\n");
