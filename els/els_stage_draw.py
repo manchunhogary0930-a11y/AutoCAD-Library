@@ -16,6 +16,8 @@ import els_draw as draw
 import els_stage as S
 
 lv = lambda z, n=3: f"{z:+.{n}f}"
+KIND = {"GS": ("Ground settlement marker", "Level survey"), "US": ("Settlement marker on a service", "Level survey"), "SP": ("Standpipe or piezometer", "Water level"),
+        "IN": ("Inclinometer in the sheet pile wall", "Deflected shape"), "WT": ("Survey point on the wall top", "Line and level")}
 CUTCOL = [94, 200, 32, 140, 12]      # one colour for each floor level, deepest first
 WALLCOL = {0: 6, 1: 5, 2: 30}
 
@@ -62,13 +64,13 @@ def cut_points(o):
 
 
 def cut_rows(site, o):
-    rows = [["Cut", "F.E.L. (mPD)", "Pile cap / floor", "Cut up to (mPD)", "Slope on plan, max. (m)", "Extent (m2)"]]
+    rows = [["Cut", "F.E.L. (mPD)", "Angle", "Pile cap / floor", "Cut up to (mPD)", "Slope on plan, max. (m)", "Extent (m2)"]]
     for i, c in enumerate(o.cuts):
         for p in c["parts"]:
             q = [a.interpolate(d) for l in _cut_lines(site, o, dict(fl=c["fl"], toe=c["toe"], area=p["area"])) for a in [l] for d in np.arange(0, l.length, .5)]
             z = [S.crest_level(site, c, a.x, a.y) for a in q]
             tops = [lv(u) for u in c["up"] if any(abs(v - u) < .06 for v in z)]
-            rows.append(["PQRSTUVW"[i], lv(c["fl"]), ", ".join(p["names"]) or "Level strip at the wall", " / ".join(tops) or "Wall", f"{max([a.distance(c['toe']) for a in q] or [0]):.2f}", f"{p['area'].area:.0f}"])
+            rows.append(["PQRSTUVW"[i], lv(c["fl"]), f"{next((q['a'] for q in site.caps if q['fl'] == c['fl']), site.a):g} deg", ", ".join(p["names"]) or "Level strip at the wall", " / ".join(tops) or "Wall", f"{max([a.distance(c['toe']) for a in q] or [0]):.2f}", f"{p['area'].area:.0f}"])
     return rows
 
 
@@ -339,13 +341,18 @@ def section(M, site, o, s, ox, oy):
     return g.length
 
 
+def _angles(site):
+    low = sorted({(c["fl"], c["a"]) for c in site.caps if c["a"] < site.a})
+    return "; ".join(f"{a:g} degrees from the {lv(f)} floor" for f, a in low) or "all floors"
+
+
 def stage_text(site, o):
     d = site.d
     zone = [r for r in o.runs if "zone" in r]
     a = ["Set up monitoring and take initial readings. Lower the groundwater to 0.5 m below each floor before digging to it." if d["groundwater_level"] > min(c["fl"] for c in site.caps) else "Set up monitoring and take initial readings."]
     if o.walls: a.append(f"Install the sheet piles to the toe levels in the schedule ({o.length:.0f} m).")
     if o.land: a.append("Take possession of " + " and ".join(l["name"].title() for l in o.land) + " and locate the utilities by inspection pits.")
-    a.append(f"Cut the slopes at not more than {site.a:g} degrees and dig to the F.E.L. shown" + (f", leaving a berm from {lv(d['berm_level'], 2)} at the wall face in front of the Type {zone[0]['type']} wall." if zone else "."))
+    a.append(f"Cut the slopes at {site.a:g} degrees at most ({_angles(site)}) and dig to the F.E.L. shown" + (f", leaving a berm from {lv(d['berm_level'], 2)} at the wall face in front of the Type {zone[0]['type']} wall." if zone else "."))
     if o.brace:
         a.append(f"Between the braced walls: dig to {lv(o.brace['level'] - .5, 2)}, fix the waling, corner struts CS and cross struts XS at {lv(o.brace['level'], 2)}, then dig to the F.E.L. No berm is needed there, and the cap is cast in one pour under the struts.")
     if o.walls: a += d.get("wall_notes", [])
@@ -363,7 +370,7 @@ def stage_text(site, o):
     return a, b, c
 
 
-def build(site, out):
+def build(site, out, comments=()):
     opts = S.make(site)
     fos = S.slopes(site)
     d = site.d
@@ -399,16 +406,17 @@ def build(site, out):
         rows.append([o.key, "; ".join(f"{l['name']}: {l['area']:.0f} m2, up to {l['reach']:.1f} m, {'agreed' if l['borrow'] == 'agreed' else 'to be agreed. ' + calc.consent(l['tenure'])}" for l in o.land) or "None",
                      "; ".join(f"{u['name']}: " + (f"the crest runs along it for {u['inside']:.0f} m, cut up to {u['depth']:.1f} m deep over it" if u["inside"] > .1 else f"{u['crest']:.1f} m") for u in o.utils)])
     y = sh.table(30, y - 6, [20, 230, 330], rows, 2.6) - 14
-    sh.head(30, y, f"SLOPE STABILITY AT {site.a:g} DEGREES")
-    y1 = sh.table(30, y - 6, [50] + [45] * len(cases), [["Cut to (mPD)"] + [f"FoS, {c}" for c in cases]] + [[lv(r[0])] + [f"{v:.2f}" for v in r[1:]] for r in fos], 2.6)
-    sh.para(300, y - 10, 380, [f"Target FoS is {calc.SLOPE_FOS[int(site.p['consequence_category'])]:g} for consequence-to-life category {site.p['consequence_category']} (GMS Table 5.1).",
-                              "The deepest cut is taken as one continuous slope from the platform to the lowest floor."], 2.8)
+    sh.head(30, y, "SLOPE STABILITY")
+    cat = int(site.p["consequence_category"])
+    y1 = sh.table(30, y - 6, [40, 34, 46] + [45] * len(cases), [["Cut to (mPD)", "Angle used", f"FoS at {site.a:g} degrees"] + [f"FoS used, {c}" for c in cases]] + [[lv(r[0]), f"{r[1]:g} degrees", f"{r[-1]:.2f}"] + [f"{v:.2f}" for v in r[2:-1]] for r in fos], 2.6)
+    sh.para(300, y - 10, 380, [f"Target FoS is {calc.SLOPE_FOS[cat]:g} for consequence-to-life category {cat} (GMS Table 5.1), with the design soil. {site.a:g} degrees is the steepest slope allowed; a slope below the target is flattened.",
+                              "Each cut is checked as one continuous slope from the platform to its floor."], 2.8)
     y = y1 - 14
     sh.head(30, y, "DESIGN BASIS")
     sh.para(30, y - 9, 640, basis + ["Vertical joints in the pile cap at the edge of the berm, and the cap's capacity to take the strut forces, are for the structural designer."], 2.8)
     finish(doc, no, [no])
 
-    for o in opts:
+    def one(o):
         doc = draw.new_doc()
         name = f"{pre}-{o.key}"
         sheets = []
@@ -460,8 +468,9 @@ def build(site, out):
         h = math.ceil(len(cp) / k)
         rows = [["Crest", "Easting", "Northing"] * k] + [[c for j in range(k) for c in ((str(i + j * h + 1), f"{cp[i + j * h][0]:.1f}", f"{cp[i + j * h][1]:.1f}") if i + j * h < len(cp) else ("", "", ""))] for i in range(h)]
         y = sh.table(x, y, [14, 29, 29] * k, rows, 2, f"OPEN CUT EXTENT: CREST POINTS AT {lv(site.egl)}") - 8
-        bad = [r for r in fos if r[1] < calc.SLOPE_FOS[int(site.p["consequence_category"])]]
-        notes = [f"The {site.a:g} degree slope down to {lv(r[0])} has FoS {r[1]:.2f} with the design soil, below the target. Step or flatten it when the soil data is known." for r in bad] + o.remarks + (["Type W is a wing of extra piles along the edge of the open cut at a free wall end, free-standing. Type WS is its first length next to a strutted wall, held by the waling carried round the corner."] if any(r["type"][0] == "W" for r in o.runs) else []) + basis
+        bad = [r for r in fos if r[2] < calc.SLOPE_FOS[cat]]
+        flat = [r for r in fos if r[1] < site.a and r not in bad]
+        notes = [f"The slope from the {lv(r[0])} floor is cut at {r[1]:g} degrees: FoS {r[2]:.2f}. At {site.a:g} degrees it is only {r[-1]:.2f}." for r in flat] + [f"The slope down to {lv(r[0])} has FoS {r[2]:.2f} with the design soil, below the target." for r in bad] + o.remarks + (["Type W is a wing of extra piles along the edge of the open cut at a free wall end, free-standing. Type WS is its first length next to a strutted wall, held by the waling carried round the corner."] if any(r["type"][0] == "W" for r in o.runs) else []) + basis
         if y > 90: sh.head(x, y, "NOTES"); y = sh.para(x, y - 8, 285, notes, 2.3)
         # 2 open cut extent of each level
         sh = sheet("OPEN CUT EXTENT AT EACH PILE CAP LEVEL", f"1:{sc}")
@@ -480,8 +489,8 @@ def build(site, out):
         sh.view_title(28, 48, f"OPTION {o.key}: OPEN CUT FROM EACH FLOOR LEVEL", sc)
         sh.text(28, 30, "Green, violet, brown: cut from the lowest (P), next (Q) and highest (R) floor level. White: flat floor at the F.E.L. shown. Ticks point down the slope.", 2.3)
         x, y = 426, 572
-        y = sh.table(x, y, [14, 32, 98, 56, 52, 36], cut_rows(site, o), 2, f"OPEN CUT EXTENT OF EACH PILE CAP LEVEL, {site.a:g} DEGREE SLOPES") - 6
-        y = sh.para(x, y, 285, ["Each cut starts at the edge of its own floor and rises to the next floor, or to the platform. Slope on plan = (top level - F.E.L.) / tan " + f"{site.a:g}: " + "; ".join(f"{lv(c['fl'])} to {lv(u)} {(u - c['fl']) / site.t:.2f} m" for c, _ in cut for u in c["up"]) + "."], 2.2, False) - 6
+        y = sh.table(x, y, [14, 30, 22, 90, 52, 46, 34], cut_rows(site, o), 2, "OPEN CUT EXTENT OF EACH PILE CAP LEVEL") - 6
+        y = sh.para(x, y, 285, ["Each cut starts at the edge of its own floor and rises to the next floor, or to the platform. Slope on plan = (top level - F.E.L.) / tan(angle): " + "; ".join(f"{lv(c['fl'])} to {lv(u)} {(u - c['fl']) / site.tan(c['fl']):.2f} m" for c, _ in cut for u in c["up"]) + "."], 2.2, False) - 6
         allp = [(nm, f"{px:.1f}", f"{py:.1f}") for _, q in cut for nm, px, py in q]
         k = 4
         h = math.ceil(len(allp) / k)
@@ -557,7 +566,44 @@ def build(site, out):
         y = sh.table(28, 200, [90, 50, 50], [["Quantity (m3, bulk)", "Stage", "Volume"], ["Main excavation" + (", berms left in place" if o.vol - o.vol1 > 1 else ""), "1", n(o.vol1)], ["Berm removal", "2", n(o.vol - o.vol1)], ["Pile cap concrete", "1 and 2", n(o.concrete)], ["Compacted backfill", "3", n(o.fill)]], 2.6, "VOLUMES")
         sh.para(260, 196, 440, ["Backfill is the excavated volume less the pile caps. Podium foundations and lift pit voids are not deducted.",
                                "Compaction: at least 95% of maximum dry density, tested to the project specification."] + basis[:1], 2.6)
+        # 6 monitoring
+        pts = S.monitor(site, o)
+        b = [min([b[0]] + [p[2] for p in pts]) - 2, min([b[1]] + [p[3] for p in pts]) - 2, max([b[2]] + [p[2] for p in pts]) + 2, max([b[3]] + [p[3] for p in pts]) + 2]
+        sc = draw.fit(b[2] - b[0] + 6, b[3] - b[1] + 6, vw, vh)
+        sh = sheet("MONITORING PLAN AND TRIGGER LEVELS", f"1:{sc}")
+        M = draw.Model(doc, sc)
+        off = (0, 800)
+        plan(M, site, o, 3, False, off)
+        for w in o.walls:
+            for r in w["runs"]: M.poly([(p[0], p[1] + 800) for p in r["line"].coords], "ELS-WALL", color=_col(site, r), const_width=.8 * M.k)
+        draw.draw_monitor(M, [(c, n_, px, py + 800) for c, n_, px, py in pts])
+        sh.view(22, 62, vw, vh, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 800, sc)
+        sh.view_title(28, 48, f"OPTION {o.key}: MONITORING PLAN", sc)
+        x, y = 426, 572
+        rows = [["Mark", "Instrument", "Reading", "Number"]] + [[c, *KIND[c], str(sum(p[0] == c for p in pts))] for c in KIND if any(p[0] == c for p in pts)]
+        y = sh.table(x, y, [18, 106, 110, 24], rows, 2.3, "INSTRUMENTS") - 10
+        from els import RESP, TRIG
+        y = sh.table(x, y, [82, 40, 40, 40, 40, 40], TRIG[:3], 2.3, "TRIGGER LEVELS (PNAP APP-137, NOVEMBER 2024, PROVISIONAL)") - 10
+        y = sh.table(x, y, [32, 250], RESP, 2.3, "RESPONSE PLAN") - 10
+        sh.head(x, y, "NOTES")
+        sh.para(x, y - 8, 280, [f"Dewatering: the design water level {lv(d['groundwater_level'], 1)} is above the floors at " + ", ".join(lv(f) for f in sorted({c["fl"] for c in site.caps}) if f < d["groundwater_level"]) + ". A drawdown and settlement assessment (PNAP APP-22) is needed before dewatering, and the lower groundwater trigger comes from it.",
+                                f"Upper groundwater trigger: {d['groundwater_level'] - .5:+.2f} mPD, 0.5 m below the design level.",
+                                "Agree the limits for the water mains, the storm water pipe and the box culvert with WSD, DSD and CEDD. Their limits may be tighter than the table.",
+                                "Limits for wall movement (IN, WT) come from the staged deflection analysis, which is not done yet.",
+                                "Read daily while piling, dewatering or digging next to the instrument, and weekly at other times (proposed). Take initial readings before piling starts."], 2.3)
         finish(doc, name, sheets)
+    # one process per option, because drawing the PDF is slow
+    names = [f"{pre}-{o.key}" for o in opts]
+    if hasattr(os, "fork") and (os.cpu_count() or 1) > 1:
+        import multiprocessing
+        ctx = multiprocessing.get_context("fork")
+        jobs = [ctx.Process(target=one, args=(o,)) for o in opts]
+        for j in jobs: j.start()
+        for j in jobs: j.join()
+        if any(j.exitcode for j in jobs): raise RuntimeError("An option could not be drawn; see the message above")
+        files += [os.path.join(out, q + ".dxf") for q in names]; pdfs += [os.path.join(out, q + ".pdf") for q in names]
+    else:
+        for o in opts: one(o)
     import pymupdf
     book = pymupdf.open()
     for f in pdfs:
@@ -568,14 +614,59 @@ def build(site, out):
     with open(os.path.join(out, f"{pre}_results.json"), "w") as f:
         json.dump(dict(slopes=fos, options=[dict(key=o.key, status=o.status, length=o.length, steel=o.steel, excavation=o.vol, backfill=o.fill, concrete=o.concrete, land=o.land, utilities=o.utils, crest=crest_points(o), struts=o.struts, brace=o.brace, remarks=o.remarks, cuts=[dict(fl=c["fl"], points=q) for c, q in cut_points(o)], cut_table=cut_rows(site, o),
                                                  runs=[{k: v for k, v in r.items() if k not in ("line", "zone")} for r in o.runs]) for o in opts]), f, indent=1, default=float)
+    workbook(site, opts, fos, os.path.join(out, f"{pre}_schedules.xlsx"), comments)
+    if comments:
+        import els_markup
+        miss = els_markup.mark(pdf, comments, os.path.join(out, f"{pre}_review_markup.pdf"))
+        if miss: print("\n".join(miss))
     return opts, files, pdf
+
+
+def workbook(site, opts, fos, path, comments):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    wb = Workbook()
+    def put(ws, title, rows, widths=()):
+        r = ws.max_row + 2 if ws.max_row > 1 else 1
+        ws.cell(r, 1, title).font = Font(bold=True, size=12)
+        for i, row in enumerate(rows, r + 1):
+            for j, v in enumerate(row, 1):
+                try: v = float(v) if isinstance(v, str) and v[:1] in "+-0123456789" else v
+                except ValueError: pass
+                c = ws.cell(i, j, v)
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+                if i == r + 1: c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="DDE6F0")
+        for j, w in enumerate(widths): ws.column_dimensions["ABCDEFGHIJKL"[j]].width = w
+    ws = wb.active; ws.title = "Options"
+    put(ws, "COMPARISON OF OPTIONS", [["Option", "Scheme", "Status", "Wall (m)", "Cut outside the site (m2)", "Excavation (m3)", "Backfill (m3)", "Sheet pile (t)"]] + [
+        [o.key, o.title, o.status, round(o.length, 1), round(o.out.area), round(o.vol), round(o.fill), round(o.steel)] for o in opts], [12, 60, 20, 14, 16, 16, 16, 16])
+    put(ws, "SLOPE STABILITY", [["Cut to (mPD)", "Angle used (deg)", f"FoS at {site.a:g} deg"] + [f"FoS used, {c['name']}" for c in site.d["soil_cases"]]] + [[r[0], r[1], r[-1]] + r[2:-1] for r in fos])
+    for o in opts:
+        ws = wb.create_sheet(f"Option {o.key}")
+        w = [16, 12, 24, 16, 16, 14, 16, 12, 12, 14, 14, 14]
+        if o.runs: put(ws, "PILE WALL AND TOE LEVELS", wall_rows(site, o), w)
+        if o.struts: put(ws, "STRUTS", [["Strut", "Level (mPD)", "Where", "Wall carried (m)", "Length (m)", "Force (kN)", "Section"]] + [[t["id"], t.get("level", site.d.get("strut_level")), t["at"], round(t["takes"], 1), round(t["L"], 1), round(t["N"]), t["section"]] for t in o.struts])
+        wal = [["W1", site.d["strut_level"], f"{r['from']}-{r['to']}", "", r["waling"]] for r in o.runs if "zone" in r] + [["CS / XS", site.brace, q["at"], q["M"], q["section"]] for q in (o.brace or {}).get("waling", [])]
+        if wal: put(ws, "WALINGS", [["Waling", "Level (mPD)", "Where", "Moment (kNm)", "Section"]] + wal)
+        if o.walls: put(ws, "WALL SETTING-OUT", [["Point", "Easting", "Northing"]] + [[n, *(round(v, 2) for v in S._normal(q["line"], s, 1)[0])] for q in o.walls for n, s in q["pts"]])
+        put(ws, "OPEN CUT EXTENT", cut_rows(site, o), w)
+        put(ws, "OPEN CUT SETTING-OUT", [["Point", "Easting", "Northing"]] + [[n, round(a, 1), round(b, 1)] for _, q in cut_points(o) for n, a, b in q])
+        put(ws, "MONITORING POINTS", [["Mark", "Easting", "Northing", "Instrument"]] + [[n, round(a, 1), round(b, 1), KIND[c][0]] for c, n, a, b in S.monitor(site, o)])
+    ws = wb.create_sheet("Review comments")
+    put(ws, "COMMENT REGISTER", [["Ref", "Page", "Grade", "Comment", "Response by", "Response", "Closed"]] + [[f"R{i}", c["page"], c["severity"], c["text"], "", "", ""] for i, c in enumerate(comments, 1)], [8, 8, 10, 100, 16, 50, 10])
+    wb.save(path)
 
 
 def main(a, doc):
     args = [x for x in a if x != "--dwg"]
+    comments = []
+    if "--review" in args:                     # comments in the format of els_markup.py, page numbers of the options PDF
+        i = args.index("--review")
+        with open(args[i + 1]) as f: comments = json.load(f)
+        del args[i:i + 2]
     if len(args) != 2: raise SystemExit(doc)
     with open(args[0]) as f: site = S.Plan(json.load(f))
-    opts, files, pdf = build(site, args[1])
+    opts, files, pdf = build(site, args[1], comments)
     for o in opts:
         print(f"Option {o.key}: {o.status:<20} {o.title} | wall {o.length:.0f} m | outside {o.out.area:.0f} m2 | dig {o.vol:.0f} m3 | fill {o.fill:.0f} m3")
         for r in o.runs: print(f"    {r['from']:>5} to {r['to']:<5} type {r['type']}  F.E.L. {r['fel']:+.3f}  toe {r['toe']:+.1f}  {r['section']}  util {r['util']:.2f}  {r['toe_alt']}")

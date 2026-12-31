@@ -1,7 +1,7 @@
 """Detailed ELS options for a site with several excavation levels: toe levels, wall and cut extents, F.E.L. profile
 along each wall, sections, and construction stages including backfilling.
 
-    python3 els_stage.py site.json out_dir [--dwg]
+    python3 els_stage.py site.json out_dir [--dwg] [--review comments.json]
 
 A  Pile wall wherever the 30 degree slope would pass the site boundary. No land outside the site.
 B  Open cut on every side, on borrowed land where it passes the boundary. No wall.
@@ -60,10 +60,20 @@ class Plan(es.SitePlan):
         self.strutted = any(t["layers"] for t in self.types)
         if self.strutted and (d.get("berm_level") is None or d.get("strut_level") is None): raise ValueError("Wall types with struts need berm_level and strut_level")
 
+        # 30 degrees is a cap: a floor whose full-height slope misses the target factor of safety gets a flatter cut
+        self.fos = {}
+        for fl in {c["fl"] for c in self.caps}:
+            s = _calc_site(self, d["soil_cases"][0], fl, 0, 0)
+            s.gwl = min(d["groundwater_level"], self.egl)
+            s.p.update(max_cut_angle=self.a, consequence_category=self.p["consequence_category"])
+            self.fos[fl] = calc.cut_angle(s, self.egl - fl, fl)
+        for c in self.caps: c.update(a=self.fos[c["fl"]]["angle"], tan=math.tan(math.radians(self.fos[c["fl"]]["angle"])))
         tops = [c["top"] for c in self.caps if c["top"]]
         self.brace = d.get("brace_level", min(max(tops, default=self.egl) + .5, self.egl - .3))
 
-    def run(self, c): return (self.egl - c["fl"]) / self.t
+    def run(self, c): return (self.egl - c["fl"]) / c["tan"]
+
+    def tan(self, fl): return next((c["tan"] for c in self.caps if c["fl"] == fl), self.t)
 
     def layers(self, ty): return {"W": 0, "WS": 1}[ty] if ty[0] == "W" else next(t["layers"] for t in self.types if t["type"] == ty)
 
@@ -92,6 +102,19 @@ class Option:
         self.crest = full.difference(unary_union(back)) if back else full
         if self.crest.geom_type == "MultiPolygon":     # slivers beyond the wall ends
             self.crest = unary_union([g for g in self.crest.geoms if g.intersects(site.fel.buffer(-.5))])
+        # behind the wing at a free wall end, the cuts of the other caps still run up to their own natural crest
+        self.extra = []
+        k = site.q["wall_offset"] * 1.6
+        for w in walls:
+            c = list(w["line"].coords)
+            for seg in (c[:2], c[-2:]):
+                seg = LineString(seg)
+                if w.get("fixed"): continue
+                other = [q for q in site.caps if q["poly"].distance(seg) > k]
+                g = seg.buffer(-w["side"] * 40, single_sided=True).intersection(unary_union([q["poly"].buffer(site.run(q), quad_segs=24) for q in other])).intersection(limit) if other else Polygon()
+                g = unary_union([p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon" and p.area > .3 and p.buffer(.05).intersects(self.crest)])
+                if not g.is_empty: self.extra.append((g.buffer(.05), other))
+        self.crest = unary_union([self.crest] + [g.buffer(-.03) for g, _ in self.extra])
         self.clash, self.struts, self.cuts, self.remarks, self.brace = [], [], [], [], None
 
     def level(self, x, y, stage=2):
@@ -100,6 +123,9 @@ class Option:
         P = shapely.points(x, y)
         z = np.minimum(self.site.surface(x, y)[0], self.site.egl)
         for poly, fl in self.flat: z = np.where(shapely.intersects(P, poly), np.minimum(z, fl), z)
+        for g, caps in self.extra:
+            i = shapely.intersects(P, g)
+            if i.any(): z[i] = np.minimum(np.min([c["fl"] + shapely.distance(P[i], c["poly"]) * c["tan"] for c in caps], axis=0), self.site.egl)
         z = np.where(shapely.intersects(P, self.crest), z, self.site.egl)
         if stage == 1:
             for w in self.walls:
@@ -315,7 +341,7 @@ def make(site):
     if agreed.geom_type != "Polygon": agreed = max(agreed.geoms, key=lambda g: g.area)
     opts = []
     for key, title, limit in (("A", "Pile wall on every side where the slope would leave the site", site.b),
-                              ("B", f"Open cut at {site.a:g} degrees on every side, on borrowed land", None),
+                              ("B", f"Open cut at not more than {site.a:g} degrees on every side, on borrowed land", None),
                               ("C", "Open cut on the agreed land, pile wall on the other side", agreed),
                               ("D", "As option A, with corner struts and cross struts from wall to wall", site.b)):
         walls = []
@@ -370,7 +396,7 @@ def make(site):
                     if "W" not in a["type"] + b["type"] and not (site.layers(a["type"]) or site.layers(b["type"])) and min(a["length"], b["length"]) > 2 and 60 <= _corner(w, a, b) <= 120: a["corner"] = b["corner"] = True
             for r in w["runs"]: _design(site, o, w, r)
             for a, b in list(zip(w["runs"], w["runs"][1:])) + list(zip(w["runs"][1:], w["runs"])):
-                if b.get("inline"): b["toe"] = min(a["toe"], b["toe"]); b["section"] = a["section"]
+                if b.get("inline"): b["toe"] = min(a["toe"], b["toe"]); b["section"] = a["section"]; b["toe_alt"] = [(n, min(x, y)) for (n, x), (_, y) in zip(a["toe_alt"], b["toe_alt"])]
         o.runs = [r for w in o.walls for r in w["runs"]]
         if key == "D" and not any(r.get("brace") or r.get("corner") for r in o.runs): continue
         layout_struts(site, o)
@@ -558,16 +584,23 @@ def brace_struts(site, o):
             def sig(top, z):
                 v = sum(l["gamma"] * max(min(top, site.egl - l["depth"]) - max(z, site.egl - (case[k + 1]["depth"] if k + 1 < len(case) else 99)), 0) for k, l in enumerate(case))
                 return max(v - calc.GW * max(min(site.d["groundwater_level"], top) - z, 0), 0)
-            def hold():
+            def hold(toe=None):
                 Q = 0.0
                 for r in (a, b):
-                    for z in np.arange(r["toe"], site.egl, .1):
+                    for z in np.arange(r["toe"] if toe is None else toe, site.egl, .1):
                         l = [l for l in case if site.egl - l["depth"] >= z][-1]
                         Q += tan(l) * .1 * r["length"] * (sig(site.egl, z) + (sig(r["fel"], z) if z < r["fel"] else 0))
                 return Q
             push = m["T"] * m["length"] + sum(r["T"] * r["length"] for r in rs if r["type"] == "WS")
             while hold() < 1.5 * push and a["toe"] > a["fel"] - 14: a["toe"] = b["toe"] = min(a["toe"], b["toe"]) - site.q["toe_step"]
             o.brace["shear"] = float(hold() / push)
+            main = case
+            for k, c in enumerate(site.d["soil_cases"][1:]):          # the same rule for the other soil cases
+                case, z = c["strata"], min(a["toe_alt"][k][1], b["toe_alt"][k][1])
+                p_k = push * m["cases"][k + 1]["T"] / m["cases"][0]["T"]
+                while hold(z) < 1.5 * p_k and z > a["fel"] - 14: z -= site.q["toe_step"]
+                a["toe_alt"][k] = b["toe_alt"][k] = (c["name"], z)
+            case = main
             a["governs"] = b["governs"] = "friction along the side walls"
             if o.brace["shear"] < 1.5: o.clash.append(f"the side walls cannot hold the load from {m['from']}-{m['to']} by friction")
         for i, f in feet.items():
@@ -616,7 +649,11 @@ def cut_levels(site, o, step=.25):
     floors = [(c["fl"], c["poly"]) for c in site.caps] + [(fl, g) for g, fl in o.flat]
     levels = sorted({f for f, _ in floors})
     toe = {f: unary_union([g for h, g in floors if h == f]) for f in levels}
-    z = {f: f + shapely.distance(P, toe[f]) * site.t for f in levels}
+    z = {f: f + shapely.distance(P, toe[f]) * site.tan(f) for f in levels}
+    for g, caps in o.extra:
+        i = shapely.intersects(P, g)
+        for f in levels:
+            if f not in {c["fl"] for c in caps}: z[f][i] = 99
     out = []
     for i, f in enumerate(levels):
         up = np.min([z[h] for h in levels if h != f] + [np.full(len(P), site.egl)], axis=0)
@@ -635,19 +672,47 @@ def cut_levels(site, o, step=.25):
 
 def crest_level(site, cut, x, y):
     """Level where the cut of one floor meets the next floor, slope or platform."""
-    return round(min(cut["fl"] + cut["toe"].distance(Point(x, y)) * site.t, site.egl), 3)
+    return round(min(cut["fl"] + cut["toe"].distance(Point(x, y)) * site.tan(cut["fl"]), site.egl), 3)
 
 
 def slopes(site):
-    """FoS of the open cut at the drawn angle for each depth and soil case."""
+    """Per floor level: level, angle used, FoS at that angle for each soil case, FoS at the angle cap (design case)."""
     out = []
     for fl in sorted({c["fl"] for c in site.caps}, reverse=True):
-        row = [fl]
+        row = [fl, site.fos[fl]["angle"]]
         for case in site.d["soil_cases"]:
             s = _calc_site(site, case, fl, 0, 0)
             s.gwl = min(site.d["groundwater_level"], site.egl)
-            row.append(round(calc.bishop(s, site.a, site.egl - fl, fl), 2))
-        out.append(row)
+            row.append(round(calc.bishop(s, row[1], site.egl - fl, fl), 2))
+        out.append(row + [site.fos[fl]["fos_at_limit"]])
+    return out
+
+
+def monitor(site, o):
+    """Instruments: [(code, name, x, y)]. GS ground settlement, US service settlement, SP standpipe or piezometer,
+    IN inclinometer in the wall, WT wall top survey point."""
+    out = []
+    def add(code, pts):
+        for p in pts: out.append((code, f"{code}{sum(q[0] == code for q in out) + 1}", float(p[0]), float(p[1])))
+    ring = o.crest.union(unary_union([w["line"].buffer(.3) for w in o.walls]) if o.walls else Polygon()).buffer(2, join_style=2).simplify(.5)
+    g = max(getattr(ring, "geoms", [ring]), key=lambda p: p.area).exterior
+    n = max(6, math.ceil(g.length / 20))
+    add("GS", [g.interpolate((i + .5) / n, normalized=True).coords[0] for i in range(n)])
+    far = max(getattr(ring, "geoms", [ring]), key=lambda p: p.area).buffer(1.5, join_style=2).exterior
+    add("SP", [far.interpolate((i + .25) / 6, normalized=True).coords[0] for i in range(6)])
+    H = site.egl - min(c["fl"] for c in site.caps)
+    for u in site.util:
+        q = u["geom"].intersection(ring.buffer(3 * H))
+        for q in getattr(q, "geoms", [q]):
+            if q.geom_type == "LineString" and q.length > 5:
+                m = max(2, math.ceil(q.length / 20))
+                add("US", [q.interpolate((i + .5) / m, normalized=True).coords[0] for i in range(m)])
+    for w in o.walls:
+        L = w["line"].length
+        big = sorted((r for r in w["runs"] if r["type"][0] != "W"), key=lambda r: -r["h"] * 100 - r["length"])[:2 if L > 60 else 1]
+        add("IN", [w["line"].interpolate((r["s0"] + r["s1"]) / 2 + min(3, r["length"] / 4)).coords[0] for r in big])
+        m = max(2, math.ceil(L / 15))
+        add("WT", [w["line"].interpolate((i + .5) * L / m).coords[0] for i in range(m)])
     return out
 
 

@@ -337,10 +337,43 @@ class Stages(unittest.TestCase):
         for k, v in (("groundwater_level", None), ("strut_level", None), ("ground_points", [[0, 0, 9], [1, 1, 8], [2, 0, 9]])):
             with self.assertRaises(ValueError): self.S.Plan(dict(self.d, **{k: v}))
 
+    def test_slopes_are_flattened_to_the_target(self):
+        low = dict(self.d, soil_cases=[dict(name="weak", strata=[dict(name="S", depth=0, gamma=19, phi=30, c=2)])])
+        rows = self.S.slopes(self.S.Plan(low))
+        self.assertTrue(any(r[1] < 30 for r in rows))
+        self.assertTrue(all(r[1] <= 30 and r[2] >= 1.4 for r in rows))
+
+    def test_ground_has_no_step_behind_the_wall_ends(self):
+        for k in "AD":
+            o = self.opts[k]
+            near = [w["line"].buffer(.6) for w in o.walls]
+            x0, y0, x1, y1 = o.crest.bounds
+            for x in np.arange(x0 - 1, x1 + 1, .7):
+                z = [(y, o.level(x, y)[0]) for y in np.arange(y0 - 1, y1 + 1, .2)]
+                for (a, p), (b, q) in zip(z, z[1:]):
+                    if abs(p - q) > .3: self.assertTrue(any(n.distance(Point(x, (a + b) / 2)) < .2 for n in near), (k, x, a, p, q))
+
+    def test_monitoring_points(self):
+        for k, o in self.opts.items():
+            pts = self.S.monitor(self.site, o)
+            self.assertEqual(len({p[1] for p in pts}), len(pts))
+            self.assertEqual(any(p[0] in ("IN", "WT") for p in pts), bool(o.walls))
+            for c, n, x, y in pts:
+                if c in ("GS", "SP"): self.assertFalse(o.crest.contains(Point(x, y)), (k, n))
+
+    def test_other_soil_case_is_never_shallower_at_the_side_walls(self):
+        for r in self.opts["D"].runs:
+            if r["governs"] == "friction along the side walls": self.assertLessEqual(r["toe_alt"][0][1], r["toe"])
+
     def test_sheets(self):
         import ezdxf, pymupdf, els_stage_draw
         with tempfile.TemporaryDirectory() as t:
-            opts, files, pdf = els_stage_draw.build(self.site, t)
+            opts, files, pdf = els_stage_draw.build(self.site, t, [dict(page=1, find="SLOPE STABILITY", severity="Query", text="Check the soil values.")])
+            import openpyxl
+            wb = openpyxl.load_workbook(os.path.join(t, [x for x in os.listdir(t) if x.endswith(".xlsx")][0]))
+            self.assertEqual(wb.sheetnames, ["Options", "Option A", "Option B", "Option C", "Option D", "Review comments"])
+            self.assertEqual(wb["Review comments"].cell(3, 4).value, "Check the soil values.")
+            with pymupdf.open(os.path.join(t, [x for x in os.listdir(t) if x.endswith("markup.pdf")][0])) as m: self.assertTrue(list(m[0].annots()))
             n = 0
             for f in files:
                 q = ezdxf.readfile(f)
@@ -348,9 +381,9 @@ class Stages(unittest.TestCase):
                 for l in q.layouts:
                     for e in l.query("TEXT"): self.assertLess(len(e.dxf.text), 240)      # longer text breaks the DWG converter
             p = pymupdf.open(pdf)
-            self.assertEqual((len(files), len(p), n), (5, 20, 20))
+            self.assertEqual((len(files), len(p), n), (5, 24, 24))
             text = "".join(g.get_text() for g in p)
-            for w in ("TOE LEVEL", "CREST POINTS", "OPEN CUT EXTENT OF EACH PILE CAP LEVEL", "SECTION A", "STAGE 3: BACKFILL"): self.assertIn(w, text)
+            for w in ("TOE LEVEL", "CREST POINTS", "OPEN CUT EXTENT OF EACH PILE CAP LEVEL", "SECTION A", "STAGE 3: BACKFILL", "TRIGGER LEVELS", "MONITORING PLAN"): self.assertIn(w, text)
 
 
 class Output(unittest.TestCase):

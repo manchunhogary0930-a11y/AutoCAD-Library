@@ -46,7 +46,9 @@ This part writes DXF, PDF and JSON, with a wall schedule on the sheets. It uses 
 
 ### Toe levels, F.E.L. profile and stages: `els_stage.py`
 
-For a site with several excavation levels on one platform level. Each option gets up to five A1 sheets: layout with wall setting-out points, toe levels, strut schedule and crest coordinates; the open cut extent of every floor level, with its area and setting-out points; wall elevations with the F.E.L. profile; sections; and the stages with volumes, including backfilling.
+For a site with several excavation levels on one platform level. Each option gets up to six A1 sheets: layout with wall setting-out points, toe levels, strut schedule and crest coordinates; the open cut extent of every floor level, with its area and setting-out points; wall elevations with the F.E.L. profile; sections; the stages with volumes, including backfilling; and the monitoring plan with trigger levels. The script also writes an Excel workbook of the schedules. With `--review comments.json` (the `els_markup.py` format) it adds a marked-up copy of the PDF and puts the comments in a register in the workbook.
+
+The slope angle is worked out for each floor level: 30 degrees at most, flattened in 1 degree steps until the factor of safety meets the target.
 
 - **A** puts a wall on every side where the slope would leave the site, **B** has no wall, **C** uses land marked `agreed` for the open cut and a wall elsewhere.
 - `wall_line` fixes a wall alignment by named points, with the wall type of each length. Other walls follow the excavation outline.

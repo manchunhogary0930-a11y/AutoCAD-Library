@@ -68,7 +68,7 @@ class SitePlan:
     def surface(self, x, y):
         """Lowest excavated level reached by the slopes from all caps, and the cap that gives it."""
         P = shapely.points(x, y)
-        s = np.array([c["fl"] + shapely.distance(P, c["poly"]) * self.t for c in self.caps])
+        s = np.array([c["fl"] + shapely.distance(P, c["poly"]) * c.get("tan", self.t) for c in self.caps])
         return s.min(0), s.argmin(0)
 
     def kind(self, h):
