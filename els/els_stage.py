@@ -6,6 +6,10 @@ along each wall, sections, and construction stages including backfilling.
 A  Pile wall wherever the 30 degree slope would pass the site boundary. No land outside the site.
 B  Open cut on every side, on borrowed land where it passes the boundary. No wall.
 C  Open cut where the adjoining land is agreed for use, pile wall on the other sides.
+D  As A, with struts from wall to wall: corner struts between walls that meet near 90 degrees, and struts straight across
+   between parallel walls. They sit above the pile cap ("brace_level"). Given only where the walls allow it.
+
+Where a wall stops beside an open cut, a wing of extra piles (type W) follows the edge of the cut until the ground is level.
 
 Input: as for els_site.py, with
   pile_caps    each level of excavation is one polygon; "top" is the top of concrete, "backfill" the fill level over it
@@ -32,8 +36,8 @@ import els_calc as calc
 import els_draw as draw
 import els_site as es
 
-EXTRA = "wall_line soil_cases groundwater_level backfill_level berm_level strut_level utilities sections notes wall_notes".split()
-PAR = dict(wall_offset=1.0, main_strut_spacing=5.9, waling_span=2.5, strut_length=6.0, toe_step=0.5)
+EXTRA = "wall_line soil_cases groundwater_level backfill_level berm_level strut_level utilities sections notes wall_notes brace_level".split()
+PAR = dict(wall_offset=1.0, main_strut_spacing=5.9, waling_span=2.5, strut_length=6.0, toe_step=0.5, end_overlap=1.2, wing_max_height=4.5)
 SQ = lambda a: [[-a, -a], [a, -a], [a, a], [-a, a]]
 
 
@@ -56,9 +60,12 @@ class Plan(es.SitePlan):
         self.strutted = any(t["layers"] for t in self.types)
         if self.strutted and (d.get("berm_level") is None or d.get("strut_level") is None): raise ValueError("Wall types with struts need berm_level and strut_level")
 
+        tops = [c["top"] for c in self.caps if c["top"]]
+        self.brace = d.get("brace_level", min(max(tops, default=self.egl) + .5, self.egl - .3))
+
     def run(self, c): return (self.egl - c["fl"]) / self.t
 
-    def layers(self, ty): return next(t["layers"] for t in self.types if t["type"] == ty)
+    def layers(self, ty): return {"W": 0, "WS": 1}[ty] if ty[0] == "W" else next(t["layers"] for t in self.types if t["type"] == ty)
 
 
 def _side(line, fel):
@@ -77,15 +84,15 @@ class Option:
     def __init__(self, site, key, title, limit, walls):
         self.site, self.key, self.title, self.limit = site, key, title, limit
         self.walls = walls            # [{"name", "line", "side", "pts": [(name, s)], "runs": [...]}]
-        full = unary_union([c["poly"].buffer(site.run(c), quad_segs=24) for c in site.caps])
         self.flat = []                # floor carried to the wall face
+        full = unary_union([c["poly"].buffer(site.run(c), quad_segs=24) for c in site.caps])
         back = []
         for w in walls:
             back.append(w["line"].buffer(-w["side"] * 40, single_sided=True, join_style=2))
         self.crest = full.difference(unary_union(back)) if back else full
         if self.crest.geom_type == "MultiPolygon":     # slivers beyond the wall ends
             self.crest = unary_union([g for g in self.crest.geoms if g.intersects(site.fel.buffer(-.5))])
-        self.clash, self.struts, self.cuts = [], [], []
+        self.clash, self.struts, self.cuts, self.remarks, self.brace = [], [], [], [], None
 
     def level(self, x, y, stage=2):
         """Excavated level: stage 1 keeps the berms in front of strutted walls, stage 2 is final."""
@@ -97,7 +104,7 @@ class Option:
         if stage == 1:
             for w in self.walls:
                 for r in w["runs"]:
-                    if self.site.layers(r["type"]):
+                    if "zone" in r:
                         d = shapely.distance(P, r["line"])
                         b = self.site.d["berm_level"] - d * self.site.t
                         z = np.where(shapely.intersects(P, self.crest) & shapely.intersects(P, r["zone"]), np.maximum(z, np.minimum(b, self.site.d["berm_level"])), z)
@@ -127,44 +134,46 @@ def _passive_drop(site, o, w, s, zf, L):
     return float(min((zf - np.maximum(zf - z, 0) * (1 - x / L)).min(), zf))
 
 
-def _calc_site(site, case, fel, layers, over):
+def _calc_site(site, case, fel, layers, over, brace=False):
     d = site.d
+    z1, zb = (site.brace, site.brace - .5) if brace else (d.get("strut_level", site.egl - 1), d.get("berm_level", 0))
     return calc.Site(dict(site_boundary=SQ(60), pile_caps=[dict(name="C", polygon=SQ(3))], ground_level=site.egl, formation_level=fel,
                           groundwater_high=min(d["groundwater_level"], site.egl), surcharge=d.get("surcharge", 10), cap_thickness=0,
                           strata=[dict({k: v for k, v in l.items() if k != "depth"}, top=site.egl - l["depth"]) for l in case["strata"]],
                           parameters=dict(strut_layers=layers, gwl_rise=0, wall_type="sheet", over_excavation=over, strut_spacing=site.q["waling_span"],
-                                          first_strut_depth=site.egl - d.get("strut_level", site.egl - 1), below_strut=d.get("strut_level", 0) - d.get("berm_level", 0))))
+                                          first_strut_depth=site.egl - z1, below_strut=z1 - zb)))
 
 
 def _design(site, o, w, r):
     """Toe level of one wall length for every soil case."""
-    lay = site.layers(r["type"])
+    lay, brace = site.layers(r["type"]), bool(r.get("brace"))
     ss = np.linspace(r["s0"], r["s1"], max(3, int((r["s1"] - r["s0"]) / 1.5)))
     out = []
     for case in site.d["soil_cases"]:
         kp = math.tan(math.pi / 4 + math.radians(min(l["phi"] for l in case["strata"])) / 2)
-        def solve(level, stage_layers, over):
+        def solve(level, stage_layers, over, berm=False, brace=brace):
             """Iterate because the reach of the passive wedge depends on the embedment."""
             d, eff = 4.0, level
             for _ in range(8):
-                eff = min(_passive_drop(site, o, w, s, level, d * kp) for s in ss) if stage_layers == lay else min(
+                eff = min(_passive_drop(site, o, w, s, level, d * kp) for s in ss) if not berm else level if brace else min(
                     _berm_drop(site, o, w, s, d * kp) for s in ss)
-                cs = _calc_site(site, case, round(eff, 2), stage_layers, over)
+                cs = _calc_site(site, case, round(eff, 2), stage_layers, over, brace)
                 cs.gwl = min(site.d["groundwater_level"], site.egl)
                 wd = calc.wall_design(cs, cs.cap, cs.egl, cs.q)
                 new = level - wd["toe"]
                 if abs(new - d) < .1: break
                 d = new
             return wd, eff
-        wd, eff = solve(r["fel"], lay, .5)
+        wd, eff = solve(min(r["fel"], site.egl - 1), lay, .5)
         row = dict(case=case["name"], toe=wd["toe"], eff=round(eff, 2), M=wd["M"], section=wd["section"]["name"], util=wd["util"], governs="final excavation")
         if lay:
             row["T"] = max(x["T"] for x in wd["supports"])
             row["waling"] = max(wd["supports"], key=lambda x: x["waling_kg"])["waling"]
-            c, e1 = solve(site.d["berm_level"], 0, 0.0)          # free-standing over the berm before the strut goes in
+            c, e1 = solve(site.brace - .5 if brace else site.d["berm_level"], 0, 0.0, True)          # free-standing over the berm before the strut goes in
             row["berm_eff"] = round(e1, 2)
-            if c["toe"] < row["toe"]: row.update(toe=c["toe"], governs="berm stage, before strutting")
+            if c["toe"] < row["toe"]: row.update(toe=c["toe"], governs="first dig, before strutting")
             if c["M"] > row["M"]: row.update(M=c["M"], section=c["section"]["name"], util=c["util"])
+        if r.get("corner") and not out: r["Tc"] = max(x["T"] for x in solve(r["fel"], 1, .5, False, True)[0]["supports"])
         out.append(row)
     st = site.q["toe_step"]
     down = lambda z: math.floor(z / st + 1e-6) * st
@@ -225,6 +234,80 @@ def _other_walls(site, limit, fixed):
     return walls
 
 
+def _box(site, w, limit):
+    """Bring the two side walls of a three-sided strutted wall to one length, so that struts can span between them."""
+    sp = w["spans"]
+    if len(sp) != 3 or not all(site.layers(t["type"]) for t in sp): return False
+    L = w["line"]
+    rs = [dict(line=shapely.ops.substring(L, t["s0"], t["s1"])) for t in sp]
+    if not all(60 <= _corner(w, a, b) <= 120 for a, b in zip(rs, rs[1:])): return False
+    a = [t["s1"] - t["s0"] for t in sp]
+    c = list(L.coords)
+    k = site.q["wall_offset"]
+    low = min(site.caps, key=lambda q: (round(q["poly"].distance(L), 1), q["fl"]))["poly"]
+    end = 0 if a[0] < a[2] else -1
+    p, o = np.array(c[end]), np.array(L.interpolate(1.0 if end == 0 else L.length - 1.0).coords[0])
+    u, add = (p - o) / np.linalg.norm(p - o), 0.0
+    while add < abs(a[0] - a[2]):
+        q = Point(p + u * (add + .25))
+        if abs(low.distance(q) - k) > .35 or not limit.contains(q): break
+        add += .25
+    q = tuple(p + u * add)
+    w["line"] = LineString([q] + c[1:] if end == 0 else c[:-1] + [q])
+    if end == 0:
+        w["pts"] = [(n, s + add if i else 0.0) for i, (n, s) in enumerate(w["pts"])]
+        for i, t in enumerate(sp): t.update(s0=t["s0"] + add if i else 0.0, s1=t["s1"] + add)
+    else:
+        w["pts"][-1] = (w["pts"][-1][0], w["line"].length); sp[-1]["s1"] = w["line"].length
+    for t in sp: t["brace"] = True
+    return True
+
+
+def _wing(site, o, w, start, limit):
+    """More piles at a free wall end. The cut beside the wall leaves an upright face behind the wall end; the wing
+    follows that face until the ground is level, plus an overlap. If there is no face the wall runs on by the overlap."""
+    L = w["line"]
+    s = 0 if start else L.length
+    (ex, ey), n = _normal(L, s, w["side"])
+    a, b = L.interpolate(.6 if start else L.length - .6), Point(ex, ey)
+    u = ((b.x - a.x) / a.distance(b), (b.y - a.y) / a.distance(b))
+    d = (-n[0], -n[1])
+    st = np.arange(0, 14, .1)
+    h = site.egl - o.level(ex + d[0] * st + u[0] * .3, ey + d[1] * st + u[1] * .3)
+    fall = h - np.r_[h[5:], np.full(5, h[-1])]                # drop over the next 0.5 m
+    up = np.nonzero((h < .1) | ((h < .7) & (fall < .05)))[0]  # level ground, or the shallow top of another slope
+    face = float(st[up[0]]) if len(up) else float(st[-1])
+    if face < .4: face, d = 0.0, u
+    want = face + site.q["end_overlap"]
+    room = limit.buffer(.02)
+    got = 0.0
+    while got < want - 1e-6 and room.contains(Point(ex + d[0] * (got + .05), ey + d[1] * (got + .05))): got += .05
+    name = w["pts"][0 if start else -1][0]
+    if got < face - .3: o.remarks.append(f"The wing at {name} stops at the boundary with {h[min(int(got / .1), len(h) - 1)]:.1f} m still retained.")
+    elif got < want - .3: o.remarks.append(f"There is no room inside the boundary for the {site.q['end_overlap']:g} m overlap beyond the cut at {name}.")
+    if got < .4: return
+    cut = [0.0]
+    deep = np.nonzero(h < 2.5)[0]
+    if face and h[0] > 3 and .8 < st[deep[0]] < got - .8: cut.append(float(st[deep[0]]))     # step the toe where the height drops
+    cut.append(got)
+    q = [(ex + d[0] * c, ey + d[1] * c) for c in cut]
+    P = [(f"{name}{'ABC'[i]}", c) for i, c in enumerate(cut[1:])]
+    new = [{"type": "W", "s0": c0, "s1": c1, "from": m0, "to": m1, "inline": not face} for c0, c1, m0, m1 in zip(cut, cut[1:], [name] + [p[0] for p in P], [p[0] for p in P])]
+    c = list(L.coords)
+    main = w["spans"][0 if start else -1]
+    if len(cut) > 2 and site.layers(main["type"]): new[0].update({"type": "WS", "brace": main.get("brace", False)})
+    if start:
+        w["line"] = LineString(q[:0:-1] + c)
+        w["pts"] = [(m, got - e) for m, e in P[::-1]] + [(m, e + got) for m, e in w["pts"]]
+        for t in w["spans"]: t.update(s0=t["s0"] + got, s1=t["s1"] + got)
+        w["spans"] = [dict(t, s0=got - t["s1"], s1=got - t["s0"], **{"from": t["to"], "to": t["from"]}) for t in new[::-1]] + w["spans"]
+    else:
+        T = L.length
+        w["line"] = LineString(c + q[1:])
+        w["pts"] = w["pts"] + [(m, T + e) for m, e in P]
+        w["spans"] = w["spans"] + [dict(t, s0=T + t["s0"], s1=T + t["s1"]) for t in new]
+
+
 def make(site):
     fixed = _fixed_wall(site) if site.line else None
     allland = unary_union([site.b] + [a["poly"].buffer(.02) for a in site.land])
@@ -233,7 +316,8 @@ def make(site):
     opts = []
     for key, title, limit in (("A", "Pile wall on every side where the slope would leave the site", site.b),
                               ("B", f"Open cut at {site.a:g} degrees on every side, on borrowed land", None),
-                              ("C", "Open cut on the agreed land, pile wall on the other side", agreed)):
+                              ("C", "Open cut on the agreed land, pile wall on the other side", agreed),
+                              ("D", "As option A, with corner struts and cross struts from wall to wall", site.b)):
         walls = []
         if limit is not None:
             if fixed: walls.append(dict(fixed, pts=list(fixed["pts"]), spans=[dict(s) for s in fixed["spans"]]))
@@ -256,6 +340,8 @@ def make(site):
                     t = min(w["r"], key=lambda r: r["line"].distance(m))["type"]
                     sp.append({"type": t, "s0": s0, "s1": s1, "from": a, "to": b})
                 walls.append(dict(name=name, line=L, side=_side(L, site.fel), pts=pts, spans=sp))
+        if key == "D":
+            box = [_box(site, w, limit) for w in walls if not w.get("fixed")]
         for w in walls: w["runs"] = []
         o = Option(site, key, title, limit, walls)
         for w in walls:                      # floor carried to the wall face where the wall is offset from the cap
@@ -265,21 +351,31 @@ def make(site):
                 g = strip.intersection(c["poly"].buffer(site.q["wall_offset"] + .1, join_style=2))
                 if g.area > .1: o.flat.append((g, c["fl"]))
         for w in walls:
+            for start in (True, False): _wing(site, o, w, start, limit)
+        for w in walls:
             st, face, low = _runs(site, o, w)
             w["profile"] = (st, face)
             for sp in w["spans"]:
                 i = (st >= sp["s0"] - .01) & (st <= sp["s1"] + .01)
                 H = site.egl - low[i].min()
-                lim = next(t["max_height"] for t in site.types if t["type"] == sp["type"])
+                lim = site.q["wing_max_height"] if sp["type"][0] == "W" else next(t["max_height"] for t in site.types if t["type"] == sp["type"])
                 line = shapely.ops.substring(w["line"], sp["s0"], sp["s1"])
                 r = dict(sp, line=line, fel=round(float(low[i].min()), 3), h=round(float(H), 2), over=H > lim + .05, wall=w["name"], length=sp["s1"] - sp["s0"])
-                if site.layers(r["type"]):
+                if site.layers(r["type"]) and not r.get("brace"):
                     reach = (site.d["berm_level"] - r["fel"]) / site.t + .5
                     r["zone"] = line.buffer(w["side"] * reach, single_sided=True, join_style=2)
                 w["runs"].append(r)
+            if key == "D":
+                for a, b in zip(w["runs"], w["runs"][1:]):
+                    if "W" not in a["type"] + b["type"] and not (site.layers(a["type"]) or site.layers(b["type"])) and min(a["length"], b["length"]) > 2 and 60 <= _corner(w, a, b) <= 120: a["corner"] = b["corner"] = True
             for r in w["runs"]: _design(site, o, w, r)
+            for a, b in list(zip(w["runs"], w["runs"][1:])) + list(zip(w["runs"][1:], w["runs"])):
+                if b.get("inline"): b["toe"] = min(a["toe"], b["toe"]); b["section"] = a["section"]
         o.runs = [r for w in o.walls for r in w["runs"]]
+        if key == "D" and not any(r.get("brace") or r.get("corner") for r in o.runs): continue
         layout_struts(site, o)
+        if key == "D": brace_struts(site, o)
+        size_struts(o)
         o.cuts = cut_levels(site, o)
         _measure(site, o)
         opts.append(o)
@@ -354,12 +450,13 @@ def layout_struts(site, o):
     zones = [r["zone"] for r in o.runs if "zone" in r]
     if not zones: return
     o.cast = caps.difference(unary_union(zones))
+    MS = lambda r: "zone" in r and r["type"] != "WS"        # the waling carries the first length of a wing round the corner
     big = site.q["main_strut_spacing"]
     cmax = 5.0
     chamfer = []
     for w in o.walls:
         rs = w["runs"]
-        turn = [i for i in range(len(rs) - 1) if "zone" in rs[i] and "zone" in rs[i + 1] and _corner(w, rs[i], rs[i + 1]) > 30]
+        turn = [i for i in range(len(rs) - 1) if MS(rs[i]) and MS(rs[i + 1]) and _corner(w, rs[i], rs[i + 1]) > 30]
         used = {i: [0.0, 0.0] for i in range(len(rs))}
         for i in turn:
             r0, r1 = rs[i], rs[i + 1]
@@ -383,14 +480,14 @@ def layout_struts(site, o):
                     t = w["line"].interpolate(r1["s0"] + sg * f * q)
                     d = min((f * max(cov) + .2) / cs, L - .9)
                     m.append(((t.x, t.y), (P[0] + v[0] * d, P[1] + v[1] * d), "KS"))
-# both walings loaded as the heavier side; any difference goes along the waling as a thrust
+            # both walings loaded as the heavier side; any difference goes along the waling as a thrust
             F = calc.F_STRUCT * 2 * cs * max(r0["T"] * cov[0], r1["T"] * cov[1])
             o.struts.append(dict(kind="DS", at=r0["to"], members=m, N=F, L=L, takes=sum(cov)))
             p = (-v[1], v[0])
             c0, c1 = (end[0] + p[0], end[1] + p[1]), (end[0] - p[0], end[1] - p[1])
             chamfer.append(Polygon([c0, c1, (c1[0] - v[0], c1[1] - v[1]), (c0[0] - v[0], c0[1] - v[1])]))
         for i, r in enumerate(rs):
-            if "zone" not in r: continue
+            if not MS(r): continue
             a, b = used[i]
             M = r["length"] - a - b
             if M < 1.2: continue
@@ -413,6 +510,9 @@ def layout_struts(site, o):
                 o.struts.append(dict(kind="MS", at=f"{r['from']}-{r['to']}", members=m, N=calc.F_STRUCT * r["T"] * M / n / max(sq, .5), L=L, takes=M / n))
     if chamfer: o.cast = o.cast.difference(unary_union(chamfer))
     if o.cast.geom_type != "Polygon": o.cast = shapely.MultiPolygon([g for g in o.cast.geoms if g.geom_type == "Polygon" and g.area > .5])
+
+
+def size_struts(o):
     count = {}
     for t in o.struts:
         count[t["kind"]] = count.get(t["kind"], 0) + 1
@@ -420,6 +520,72 @@ def layout_struts(site, o):
         m = next((x for x in calc.STRUT if x[1] * calc._pc(t["L"] * 100 / x[2], 345) / 10 * .85 >= t["N"]), None)
         t["section"] = m[0] if m else "ABOVE LIST"
     o.clash += clashes(o)
+
+
+def brace_struts(site, o):
+    """Wall-to-wall struts of option D at site.brace: corner struts CS between walls that meet near 90 degrees, cross
+    struts XS between parallel side walls. The force is the larger of what its two ends collect."""
+    o.brace = dict(level=site.brace, waling=[], shear=None)
+    for w in o.walls:
+        rs = w["runs"]
+        feet = {i: [] for i in range(len(rs))}
+        sets = []
+        def strut(kind, i, a, j, b, at):
+            p, q = w["line"].interpolate(a), w["line"].interpolate(b)
+            L = p.distance(q)
+            v = ((q.x - p.x) / L, (q.y - p.y) / L)
+            sin = [abs(v[0] * n[0] + v[1] * n[1]) for n in (_square(w, a), _square(w, b))]
+            t = dict(kind=kind, at=at, members=[((p.x, p.y), (q.x, q.y), kind)], L=L, level=site.brace, N=0, takes=0)
+            feet[i].append((a, t, sin[0])); feet[j].append((b, t, sin[1])); sets.append(t)
+        for i in range(len(rs) - 1):
+            a, b = rs[i], rs[i + 1]
+            if not (60 <= _corner(w, a, b) <= 120): continue
+            both = a.get("brace") and b.get("brace")
+            if both:
+                side = min(a["length"], b["length"], max(a["length"], b["length"]) / 2)
+                legs = [side * .35, side * .7] if side > 4 else [side * .6]
+            elif a.get("corner") and b.get("corner"): legs = [min(3.5, .8 * min(a["length"], b["length"]))]
+            else: continue
+            for g in legs: strut("CS", i, a["s1"] - g, i + 1, b["s0"] + g, a["to"])
+        for i in range(len(rs) - 2):
+            a, m, b = rs[i:i + 3]
+            if not all(x.get("brace") and x["type"] != "WS" for x in (a, m, b)): continue
+            g = .9 * min(a["length"], b["length"])
+            strut("XS", i, a["s1"] - g, i + 2, b["s0"] + g, f"{a['from']}-{b['to']}")
+            # the end wall's load leaves the open box as shear along the two side walls
+            case = site.d["soil_cases"][0]["strata"]
+            tan = lambda l: math.tan(math.radians(l["phi"] * 2 / 3)) * math.tan(math.pi / 4 - math.radians(l["phi"]) / 2) ** 2
+            def sig(top, z):
+                v = sum(l["gamma"] * max(min(top, site.egl - l["depth"]) - max(z, site.egl - (case[k + 1]["depth"] if k + 1 < len(case) else 99)), 0) for k, l in enumerate(case))
+                return max(v - calc.GW * max(min(site.d["groundwater_level"], top) - z, 0), 0)
+            def hold():
+                Q = 0.0
+                for r in (a, b):
+                    for z in np.arange(r["toe"], site.egl, .1):
+                        l = [l for l in case if site.egl - l["depth"] >= z][-1]
+                        Q += tan(l) * .1 * r["length"] * (sig(site.egl, z) + (sig(r["fel"], z) if z < r["fel"] else 0))
+                return Q
+            push = m["T"] * m["length"] + sum(r["T"] * r["length"] for r in rs if r["type"] == "WS")
+            while hold() < 1.5 * push and a["toe"] > a["fel"] - 14: a["toe"] = b["toe"] = min(a["toe"], b["toe"]) - site.q["toe_step"]
+            o.brace["shear"] = float(hold() / push)
+            a["governs"] = b["governs"] = "friction along the side walls"
+            if o.brace["shear"] < 1.5: o.clash.append(f"the side walls cannot hold the load from {m['from']}-{m['to']} by friction")
+        for i, f in feet.items():
+            if not f: continue
+            r, f = rs[i], sorted(f, key=lambda x: x[0])
+            box = r.get("brace")
+            T = r["T"] if box else r["Tc"]
+            s = [x[0] for x in f]
+            M = max(([(b - a) ** 2 / 8 for a, b in zip(s, s[1:])] if box else [min(a - r["s0"], r["s1"] - a) ** 2 / 2 for a in s]) + ([(s[0] - r["s0"]) ** 2 / 2, (r["s1"] - s[-1]) ** 2 / 2] if box and i in (0, len(rs) - 1) else []) + [2.0 ** 2 / 8]) * calc.F_STRUCT * T
+            for k, (a, t, sin) in enumerate(f):
+                if box: lo, hi = (s[k - 1] + a) / 2 if k else r["s0"], (s[k + 1] + a) / 2 if k + 1 < len(s) else r["s1"]
+                else: lo, hi = 0, 2 * min(a - r["s0"], r["s1"] - a)
+                t["takes"] = max(t["takes"], hi - lo)
+                t["N"] = max(t["N"], calc.F_STRUCT * T * (hi - lo) / sin)
+            m = next((x for x in calc.WALING if x[2] * 345 / 1000 >= M), None)
+            o.brace["waling"].append(dict(at=f"{r['from']}-{r['to']}", M=round(M), section=m[0] if m else "ABOVE LIST", length=r["length"] if box else 2 * max(min(a - r["s0"], r["s1"] - a) for a in s)))
+            if not m: o.clash.append(f"waling {r['from']}-{r['to']} is overstressed")
+        o.struts += sets
 
 
 def _square(w, s): return _normal(w["line"], s, w["side"])[1]
@@ -435,7 +601,7 @@ def clashes(o, gap=.5):
         for w in o.walls:
             for l in _members(a):
                 x = l.intersection(w["line"])
-                if not x.is_empty and any(Point(q).distance(Point(l.coords[0])) > .05 for g in getattr(x, "geoms", [x]) for q in g.coords): out.append(f"{a['id']} with {w['name']}")
+                if not x.is_empty and any(min(Point(q).distance(Point(e)) for e in l.coords) > .05 for g in getattr(x, "geoms", [x]) for q in g.coords): out.append(f"{a['id']} with {w['name']}")
     return out
 
 

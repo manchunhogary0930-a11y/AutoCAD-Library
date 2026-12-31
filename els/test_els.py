@@ -6,6 +6,8 @@ import os
 import tempfile
 import unittest
 
+import numpy as np
+
 import els
 import els_calc as c
 import els_site
@@ -230,6 +232,7 @@ class Stages(unittest.TestCase):
 
     def test_toe_levels(self):
         for r in self.opts["A"].runs:
+            if r.get("inline"): continue              # overlap piles take the toe of the wall they continue
             self.assertLessEqual(r["toe"], r["cases"][0]["toe"] + 1e-9); self.assertLess(r["cases"][0]["toe"] - r["toe"], .5)
             self.assertLess(r["toe_alt"][0][1], r["toe"])      # weaker soil needs a deeper toe
             self.assertAlmostEqual(r["h"], 9 - r["fel"], delta=.01)
@@ -276,6 +279,45 @@ class Stages(unittest.TestCase):
         o.struts.append(dict(id="X", members=[((a[0] - 2, a[1] - 2), (b[0] + 2, b[1] + 2), "MS")]))
         self.assertTrue(self.S.clashes(o))
 
+    def corner(self):
+        """Cap 3 m inside two or three sides of the boundary, so that the strutted wall turns corners round it."""
+        d = json.loads(json.dumps(self.d))
+        d["site_boundary"] = [[0, 0], [60, 0], [60, 50], [0, 50]]
+        d["pile_caps"] = [dict(d["pile_caps"][0], polygon=[[20, 3], [38, 3], [38, 40], [20, 40]])]
+        for k in ("wall_line", "sections"): d.pop(k, None)
+        return d
+
+    def test_wings_at_the_wall_ends(self):
+        for o in self.opts.values():
+            for w in o.walls:
+                self.assertTrue(w["runs"][0]["type"][0] == "W" or o.remarks); self.assertTrue(w["runs"][-1]["type"][0] == "W" or o.remarks)
+                for end, inside in ((0, .3), (-1, .3)):
+                    x, y = w["line"].coords[end]
+                    self.assertTrue(self.site.b.buffer(.05).contains(Point(x, y)) or o.key == "C")
+                    near = o.level(x + np.array([-.2, .2, 0, 0]), y + np.array([0, 0, -.2, .2]))
+                    self.assertGreater(near.min(), 9 - .75 if not o.remarks else 7)       # nothing much left to retain at the tip
+                self.assertAlmostEqual(sum(r["length"] for r in w["runs"]), w["line"].length, delta=.01)
+
+    def test_wall_to_wall_struts(self):
+        d = self.corner()
+        o = {o.key: o for o in self.S.make(self.S.Plan(d))}["D"]
+        self.assertEqual(o.clash, [])
+        box = [t for t in o.struts if "level" in t]
+        self.assertTrue({"CS", "XS"} >= {t["kind"] for t in box}); self.assertTrue(any(t["kind"] == "CS" for t in box))
+        for t in box:
+            a, b, _ = t["members"][0]
+            for p in (a, b): self.assertLess(min(w["line"].distance(Point(p)) for w in o.walls), .01)
+            self.assertGreater(t["level"], 8.0)               # clear of the top of the cap
+        xs = [t for t in box if t["kind"] == "XS"]
+        if xs:
+            r = [r for r in o.runs if r.get("brace") and r["type"] == "2"]
+            self.assertEqual(len(xs), 1); self.assertAlmostEqual(xs[0]["L"], 20, delta=.1)      # 18 m cap and 1 m each side
+            self.assertGreaterEqual(o.brace["shear"], 1.5); self.assertAlmostEqual(r[0]["length"], r[2]["length"], delta=.3)
+            # the struts square on to the end wall carry all of it: sum of N x sin 45
+            T = r[1]["T"]
+            top = sum(t["N"] * math.sin(math.pi / 4) for t in box if t["kind"] == "CS") / 1.4
+            self.assertAlmostEqual(top, T * r[1]["length"], delta=.12 * T * r[1]["length"])
+
     def test_cut_extent_of_each_level(self):
         d = json.loads(json.dumps(self.d))
         sq = lambda a, b: [[a, a], [b, a], [b, b], [a, b]]
@@ -303,8 +345,10 @@ class Stages(unittest.TestCase):
             for f in files:
                 q = ezdxf.readfile(f)
                 self.assertFalse(q.audit().has_errors); n += len(q.layouts) - 1
+                for l in q.layouts:
+                    for e in l.query("TEXT"): self.assertLess(len(e.dxf.text), 240)      # longer text breaks the DWG converter
             p = pymupdf.open(pdf)
-            self.assertEqual((len(files), len(p), n), (4, 15, 15))
+            self.assertEqual((len(files), len(p), n), (5, 20, 20))
             text = "".join(g.get_text() for g in p)
             for w in ("TOE LEVEL", "CREST POINTS", "OPEN CUT EXTENT OF EACH PILE CAP LEVEL", "SECTION A", "STAGE 3: BACKFILL"): self.assertIn(w, text)
 

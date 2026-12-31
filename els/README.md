@@ -53,6 +53,8 @@ For a site with several excavation levels on one platform level. Each option get
 - Each length between two points gets its own toe level. A lower floor or slope in front of the wall reduces the passive resistance in proportion to its distance within the passive wedge. This is an approximation.
 - A strutted type is dug in two steps: a berm from `berm_level` stays until the cap behind it is cast, then struts at `strut_level` bear on the cap.
 - Where a strutted wall turns a corner round the cap, a diagonal strut (DS) on a chamfer of the partial cap replaces the square struts near the corner. An option with struts closer than 0.5 m to each other, or crossing a wall, is not marked feasible.
+- Option D (as A, with wall-to-wall struts) is given where strutted walls form three sides round a cap: corner struts (CS) between walls that meet at 60 to 120 degrees and cross struts (XS) between the parallel sides, at `brace_level` above the cap. The shorter side wall is lengthened to match, and the side walls must hold the end wall's load by friction with a factor of 1.5.
+- Where a wall ends beside an open cut, extra piles (types W and WS) follow the edge of the cut until the ground is level, plus `end_overlap` (1.2 m).
 - The open cut is worked out for each floor level: from its own edge up to the next floor, or to the platform. Each point belongs to one cut only.
 - `soil_cases` lists the design soil first, then others to show how far the toe would move.
 

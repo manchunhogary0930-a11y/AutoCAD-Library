@@ -20,6 +20,12 @@ CUTCOL = [94, 200, 32, 140, 12]      # one colour for each floor level, deepest 
 WALLCOL = {0: 6, 1: 5, 2: 30}
 
 
+def _col(site, r): return 14 if r["type"][0] == "W" else WALLCOL[site.layers(r["type"])]
+
+
+def _strut_level(site, r): return site.brace if r.get("brace") else site.d["strut_level"]
+
+
 def _polys(g, a=.5): return [p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon" and p.area > a]
 
 
@@ -142,13 +148,17 @@ def plan(M, site, o, stage=2, detail=True, off=(0, 0), cuts=False):
     if stage < 3 or detail:
         for w in o.walls:
             for r in w["runs"]:
-                M.poly(list(T(r["line"]).coords), "ELS-WALL", color=WALLCOL[site.layers(r["type"])], const_width=.8 * M.k)
-        if stage == 2:
+                M.poly(list(T(r["line"]).coords), "ELS-WALL", color=_col(site, r), const_width=.8 * M.k)
+        if stage < 3:
             for t in o.struts:
+                if stage == 1 and "level" not in t: continue      # struts onto the partial cap go in at stage 2
                 for n, (a, b, k) in enumerate(t["members"]): M.poly([(a[0] + off[0], a[1] + off[1]), (b[0] + off[0], b[1] + off[1])], "ELS-STRUT", lineweight=25 if n else 50)
                 if detail:
                     a, b, _ = t["members"][0]
                     L = math.dist(a, b) / (2.4 if t["kind"] == "DS" else 1)
+                    if "level" in t:         # wall to wall: label beside the middle of the strut
+                        M.text((a[0] + b[0]) / 2 - (b[1] - a[1]) / L * 1.6 * M.k, (a[1] + b[1]) / 2 + (b[0] - a[0]) / L * 1.6 * M.k, t["id"], 1.6, layer="ELS-STRUT")
+                        continue
                     M.text(b[0] + (b[0] - a[0]) / L * 2.2 * M.k, b[1] + (b[1] - a[1]) / L * 2.4 * M.k, t["id"], 1.6, layer="ELS-STRUT")
             # face of the cap cast in stage 1, which the struts bear on
             if o.struts: sh(o.cast.boundary.intersection(unary_union([r["zone"] for r in o.runs if "zone" in r]).buffer(1)).difference(unary_union([c["poly"] for c in site.caps if c["top"]]).boundary.buffer(.05)), "ELS-CAP", linetype="DASHED", ltscale=2)
@@ -157,11 +167,13 @@ def plan(M, site, o, stage=2, detail=True, off=(0, 0), cuts=False):
         for i, (n, s) in enumerate(w["pts"]):
             p, v = S._normal(w["line"], s, w["side"])
             M.m.add_circle(p, .9 * M.k, {"layer": "ELS-WALL", "lineweight": 13})
-            M.text(p[0] - v[0] * 3 * M.k, p[1] - v[1] * 3 * M.k, n, 1.8)
+            far = 5.5 if any(r.get("inline") and n in (r["from"], r["to"]) and n[-1] in "ABC" for r in w["runs"]) else 3
+            M.text(p[0] - v[0] * far * M.k, p[1] - v[1] * far * M.k, n, 1.8)
         # one label for each group of lengths of one type
         grp = []
         for r in w["runs"]:
-            if grp and grp[-1][0]["type"] == r["type"]: grp[-1].append(r)
+            if r["type"][0] == "W": continue            # wings are named in the legend and the schedule
+            if grp and (grp[-1][0]["type"] == r["type"]): grp[-1].append(r)
             else: grp.append([r])
         for g in grp:
             p, v = S._normal(w["line"], (g[0]["s0"] + g[-1]["s1"]) / 2, w["side"])
@@ -211,12 +223,12 @@ def elevation(M, site, w, ox, oy):
         M.poly([P(-3, site.d["groundwater_level"]), P(L + 3, site.d["groundwater_level"])], "ELS-WATER")
         M.text(*P(L + 4, site.d["groundwater_level"]), f"WATER {lv(site.d['groundwater_level'])}", 2.2, TA.MIDDLE_LEFT)
     for r in w["runs"]:
-        col = WALLCOL[site.layers(r["type"])]
+        col = _col(site, r)
         q = [P(r["s0"], site.egl), P(r["s1"], site.egl), P(r["s1"], r["toe"]), P(r["s0"], r["toe"])]
         M.hatch(Polygon(q), "ELS-WALL", "ANSI31", 10, col)
         M.poly(q, "ELS-WALL", True, color=col)
-        if "zone" in r:
-            z = site.d["strut_level"]
+        if "zone" in r or r.get("brace"):
+            z = _strut_level(site, r)
             M.poly([P(r["s0"], z), P(r["s1"], z)], "ELS-WALING", const_width=.7 * k)
             if r["length"] > 8: M.text(*P((r["s0"] + r["s1"]) / 2, z + 1.8 * k), f"W1 AND STRUTS AT {lv(z)}", 1.9)
         m = (r["s0"] + r["s1"]) / 2
@@ -227,7 +239,7 @@ def elevation(M, site, w, ox, oy):
     b0 = toe - 7 * k
     for n, s in w["pts"]:
         M.poly([P(s, site.egl), P(s, site.egl + 3 * k)], "ELS-DIM")
-        M.text(*P(s, site.egl + 5 * k), n, 2.2)
+        M.text(*P(s, site.egl + (8 if any(r.get("inline") and n in (r["from"], r["to"]) and n[-1] in "ABC" for r in w["runs"]) else 5) * k), n, 2.2)
         i = int(np.argmin(abs(st - s)))
         M.poly([P(s, b0), P(s, b0 - 14 * k)], "ELS-DIM")
         M.text(*P(s, b0 - 2.5 * k), f"{s:.1f}", 1.7); M.text(*P(s, b0 - 6.5 * k), lv(f[i], 2), 1.7)
@@ -293,7 +305,7 @@ def section(M, site, o, s, ox, oy):
             if q.is_empty: continue
             a, b = g.project(Point(q.coords[0])), w["line"].project(Point(q.coords[0]))
             r = next(r for r in w["runs"] if r["s0"] - .01 <= b <= r["s1"] + .01)
-            M.poly([P(a, site.egl), P(a, r["toe"])], "ELS-WALL", const_width=.9 * k, color=WALLCOL[site.layers(r["type"])])
+            M.poly([P(a, site.egl), P(a, r["toe"])], "ELS-WALL", const_width=.9 * k, color=_col(site, r))
             right = a < g.length / 2
             M.text(*P(a + (2 if right else -2) * k, r["toe"] + 1.5 * k), f"TYPE {r['type']}, TOE {lv(r['toe'], 1)}", 2, TA.MIDDLE_LEFT if right else TA.MIDDLE_RIGHT)
             marks.append((a, f"WALL ({r['from']}-{r['to']})"))
@@ -303,6 +315,12 @@ def section(M, site, o, s, ox, oy):
                 if c:
                     j = min(c, key=lambda j: abs(ss[j] - a))
                     M.poly([P(a, site.d["strut_level"]), P(ss[j], site.d["strut_level"])], "ELS-STRUT", const_width=.8 * k)
+    for t in o.struts:                  # wall-to-wall struts cut by the section
+        if "level" in t:
+            q = g.intersection(LineString(t["members"][0][:2]))
+            if not q.is_empty:
+                a, z = g.project(Point(q.coords[0])), t["level"]
+                M.poly([P(a - .15, z - .15), P(a + .15, z - .15), P(a + .15, z + .15), P(a - .15, z + .15)], "ELS-STRUT", True, lineweight=40)
     x = g.intersection(site.b.exterior)
     for q in getattr(x, "geoms", [x]):
         if not q.is_empty: marks.append((g.project(Point(q.coords[0])), "SITE BOUNDARY"))
@@ -328,6 +346,8 @@ def stage_text(site, o):
     if o.walls: a.append(f"Install the sheet piles to the toe levels in the schedule ({o.length:.0f} m).")
     if o.land: a.append("Take possession of " + " and ".join(l["name"].title() for l in o.land) + " and locate the utilities by inspection pits.")
     a.append(f"Cut the slopes at not more than {site.a:g} degrees and dig to the F.E.L. shown" + (f", leaving a berm from {lv(d['berm_level'], 2)} at the wall face in front of the Type {zone[0]['type']} wall." if zone else "."))
+    if o.brace:
+        a.append(f"Between the braced walls: dig to {lv(o.brace['level'] - .5, 2)}, fix the waling, corner struts CS and cross struts XS at {lv(o.brace['level'], 2)}, then dig to the F.E.L. No berm is needed there, and the cap is cast in one pour under the struts.")
     if o.walls: a += d.get("wall_notes", [])
     a.append("Cast the pile caps" + (" outside the berms." if zone else "."))
     b = []
@@ -336,6 +356,7 @@ def stage_text(site, o):
     else: b.append("No struts. Complete the caps and podium foundations, starting at the lowest floor.")
     c = [f"Backfill in compacted layers not thicker than 300 mm, bringing both sides of a cap up together."]
     if zone: c += [f"Stop at {lv(d['berm_level'], 2)} in front of the strutted wall. Remove the struts and waling only when the fill there is complete."]
+    if o.brace: c.append(f"Between the braced walls, fill the gap beside the cap to {lv(o.brace['level'] - .5, 2)} before removing struts CS and XS.")
     c += ["Finish the fill at " + " and ".join(f"{lv(z, 2)} {'over the pile caps' if z != d['backfill_level'] else 'elsewhere'}" for z in sorted({q["backfill"] for q in site.caps})) + "."]
     if o.walls: c.append("Extract the sheet piles after backfilling and grout the voids, or cut them off below ground if extraction would disturb the utilities.")
     if any(l["borrow"] for l in o.land): c.append("Reinstate and hand back the land outside the boundary.")
@@ -371,7 +392,7 @@ def build(site, out):
     n = lambda v, f=0: f"{v:,.{f}f}"
     y = sh.table(30, y - 10, [16, 112, 42, 32, 38, 42, 42, 42, 40, 40, 40][:11], [["Option", "Scheme", "Status", "Wall (m)", "Toe levels (mPD)", "Cut outside the site (m2)", "Farthest cut from boundary (m)", "Excavation (m3)", "Backfill (m3)", "Sheet pile (t)", "Struts"]] + [
         [o.key, o.title, o.status, n(o.length) if o.runs else "-", f"{lv(max(r['toe'] for r in o.runs), 1)} to {lv(min(r['toe'] for r in o.runs), 1)}" if o.runs else "-", n(o.out.area),
-         n(max([l["reach"] for l in o.land] or [0]), 1), n(o.vol, 0), n(o.fill, 0), n(o.steel, 0), "Type " + next(r["type"] for r in o.runs if "zone" in r) if any("zone" in r for r in o.runs) else "None"] for o in opts], 2.6) - 14
+         n(max([l["reach"] for l in o.land] or [0]), 1), n(o.vol, 0), n(o.fill, 0), n(o.steel, 0), ("Wall to wall, and to the cap" if any("zone" in r for r in o.runs) else "Wall to wall") if o.brace else "To the partial cap" if any("zone" in r for r in o.runs) else "None"] for o in opts], 2.6) - 14
     sh.head(30, y, "LAND AND UTILITIES")
     rows = [["Option", "Land used outside the boundary", "Clear distance to utilities from the crest of the cut"]]
     for o in opts:
@@ -410,18 +431,26 @@ def build(site, out):
                 M.text(x + (q[1][0] - q[0][0]) / L * 2.4 * M.k, y + (q[1][1] - q[0][1]) / L * 2.4 * M.k, str(i), 1.6, layer="ELS-CUT")
         sh.view(22, 62, vw, vh, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, sc)
         sh.view_title(28, 48, f"OPTION {o.key}: {o.title.upper()}", sc)
-        sh.text(28, 30, "Thick lines with ticks: top of the open cut from each floor level (see the open cut sheet). Magenta: wall without struts. Blue: strutted wall. Red hatch: cut outside the site boundary. Small numbers: crest points.", 2.3)
+        sh.text(28, 30, "Thick lines with ticks: top of the open cut from each floor level (see the open cut sheet). Small numbers: crest points. Red hatch: cut outside the site boundary.", 2.3)
+        sh.text(28, 25.5, "Magenta: wall without struts. Blue: strutted wall. Dark red: extra piles at the wall ends (W, WS). Green: struts.", 2.3)
         x, y = 426, 572
         sh.head(x, y, f"STATUS: {o.status.upper()}", 4)
         y -= 6
         if o.runs: y = sh.table(x, y - 6, [31, 11, 16, 21, 24, 21, 24, 19, 18, 22] + [23] * (len(cases) - 1) + [], wall_rows(site, o), 2, "PILE WALL EXTENT AND TOE LEVELS") - 8
         z = [r for r in o.runs if "zone" in r]
         if z:
-            m = max(z, key=lambda r: r["N"])
-            rows = [["Strut", "Where", "Wall carried (m)", "Length (m)", "Force (kN)", "Section"]] + [[t["id"], ("Corner " if t["kind"] == "DS" else "") + t["at"], f"{t['takes']:.1f}", f"{t['L']:.1f}", f"{t['N']:.0f}", t["section"]] for t in o.struts]
-            y = sh.table(x, y, [18, 40, 34, 26, 26, 48], rows, 2, f"STRUTS AT {lv(d['strut_level'], 2)}, WALING W1 {m['waling']}") - 6
+            m = max((r for r in z if r["type"] != "WS"), key=lambda r: r["N"])
+            rows = [["Strut", "Where", "Wall carried (m)", "Length (m)", "Force (kN)", "Section"]] + [[t["id"], ("Corner " if t["kind"] == "DS" else "") + t["at"], f"{t['takes']:.1f}", f"{t['L']:.1f}", f"{t['N']:.0f}", t["section"]] for t in o.struts if "level" not in t]
+            y = sh.table(x, y, [18, 40, 34, 26, 26, 48], rows, 2, f"STRUTS ONTO THE PARTIAL CAP AT {lv(d['strut_level'], 2)}, WALING W1 {m['waling']}") - 6
             if any(t["kind"] == "DS" for t in o.struts):
                 y = sh.para(x, y, 285, ["DS is a diagonal corner strut on a chamfer of the partial cap; it replaces square struts at the turning corner so that none cross. The waling is continuous round the corner and carries the out-of-balance thrust."], 2.2, False) - 4
+        if o.brace:
+            rows = [["Strut", "Between", "Wall carried (m)", "Length (m)", "Force (kN)", "Section"]] + [[t["id"], ("Corner " if t["kind"] == "CS" else "Walls ") + t["at"], f"{t['takes']:.1f}", f"{t['L']:.1f}", f"{t['N']:.0f}", t["section"]] for t in o.struts if "level" in t]
+            y0 = y
+            y = sh.table(x, y, [14, 34, 28, 22, 22, 36], rows, 2, f"STRUTS FROM WALL TO WALL AT {lv(o.brace['level'], 2)}") - 6
+            y1 = sh.table(x + 164, y0, [34, 28, 44], [["Waling", "Moment (kNm)", "Section"]] + [[q["at"], str(q["M"]), q["section"]] for q in o.brace["waling"]], 2, "WALINGS FOR THESE STRUTS") - 6
+            y = min(y, y1)
+            y = sh.para(x, y, 285, ["The struts pass over the pile cap, so check them against column and wall starter bars."] + ([f"The side walls hold the end wall's load by friction along their length, {o.brace['shear']:.1f} times the load; weld the waling to every pile of the side walls."] if o.brace["shear"] else []), 2.2, False) - 4
         if o.walls:
             q = [(nm, *S._normal(w["line"], s, 1)[0]) for w in o.walls for nm, s in w["pts"]]
             h = (len(q) + 1) // 2
@@ -432,8 +461,8 @@ def build(site, out):
         rows = [["Crest", "Easting", "Northing"] * k] + [[c for j in range(k) for c in ((str(i + j * h + 1), f"{cp[i + j * h][0]:.1f}", f"{cp[i + j * h][1]:.1f}") if i + j * h < len(cp) else ("", "", ""))] for i in range(h)]
         y = sh.table(x, y, [14, 29, 29] * k, rows, 2, f"OPEN CUT EXTENT: CREST POINTS AT {lv(site.egl)}") - 8
         bad = [r for r in fos if r[1] < calc.SLOPE_FOS[int(site.p["consequence_category"])]]
-        notes = [f"The {site.a:g} degree slope down to {lv(r[0])} has FoS {r[1]:.2f} with the design soil, below the target. Step or flatten it when the soil data is known." for r in bad] + basis
-        if y > 90: sh.head(x, y, "NOTES"); sh.para(x, y - 8, 285, notes, 2.3)
+        notes = [f"The {site.a:g} degree slope down to {lv(r[0])} has FoS {r[1]:.2f} with the design soil, below the target. Step or flatten it when the soil data is known." for r in bad] + o.remarks + (["Type W is a wing of extra piles along the edge of the open cut at a free wall end, free-standing. Type WS is its first length next to a strutted wall, held by the waling carried round the corner."] if any(r["type"][0] == "W" for r in o.runs) else []) + basis
+        if y > 90: sh.head(x, y, "NOTES"); y = sh.para(x, y - 8, 285, notes, 2.3)
         # 2 open cut extent of each level
         sh = sheet("OPEN CUT EXTENT AT EACH PILE CAP LEVEL", f"1:{sc}")
         M = draw.Model(doc, sc)
@@ -456,7 +485,16 @@ def build(site, out):
         allp = [(nm, f"{px:.1f}", f"{py:.1f}") for _, q in cut for nm, px, py in q]
         k = 4
         h = math.ceil(len(allp) / k)
-        sh.table(x, y, [14, 29, 29] * k, [["Point", "Easting", "Northing"] * k] + [[v for j in range(k) for v in (allp[i + j * h] if i + j * h < len(allp) else ("", "", ""))] for i in range(h)], 2, "SETTING-OUT POINTS OF EACH CUT EXTENT (LETTER = CUT; SHARED CORNERS ARE LISTED WITH THE DEEPER CUT)")
+        y = sh.table(x, y, [14, 29, 29] * k, [["Point", "Easting", "Northing"] * k] + [[v for j in range(k) for v in (allp[i + j * h] if i + j * h < len(allp) else ("", "", ""))] for i in range(h)], 2, "SETTING-OUT POINTS OF EACH CUT EXTENT (LETTER = CUT; SHARED CORNERS ARE LISTED WITH THE DEEPER CUT)") - 14
+        cor = [Point(t["members"][0][0]) for t in o.struts if t["kind"] in ("DS", "CS") and t["N"] > 350]
+        if cor:                                # enlarged view of the layout plan
+            e = unary_union([w["line"] for w in o.walls if any(w["line"].distance(p) < .1 for p in cor)]).bounds
+            for ds in (100, 150, 200, 250):
+                h = (e[3] - e[1] + 10) * 1000 / ds
+                if (e[2] - e[0] + 6) * 1000 / ds < 280 and h < y - 50:
+                    sh.view(x, y - h, 282, h, (e[0] + e[2]) / 2, (e[1] + e[3]) / 2 - 1, ds)
+                    sh.view_title(x + 4, y - 10 - h, "DETAIL: STRUTS AT THE TURNING CORNERS", ds)
+                    break
         # 3 elevations
         if o.walls:
             tall = lambda s: sum((site.egl - min(r["toe"] for r in w["runs"])) * 1000 / s + 64 for w in o.walls)
@@ -528,7 +566,7 @@ def build(site, out):
     pdf = os.path.join(out, f"{pre}_options.pdf")
     book.save(pdf, garbage=4, deflate=True)
     with open(os.path.join(out, f"{pre}_results.json"), "w") as f:
-        json.dump(dict(slopes=fos, options=[dict(key=o.key, status=o.status, length=o.length, steel=o.steel, excavation=o.vol, backfill=o.fill, concrete=o.concrete, land=o.land, utilities=o.utils, crest=crest_points(o), struts=o.struts, cuts=[dict(fl=c["fl"], points=q) for c, q in cut_points(o)], cut_table=cut_rows(site, o),
+        json.dump(dict(slopes=fos, options=[dict(key=o.key, status=o.status, length=o.length, steel=o.steel, excavation=o.vol, backfill=o.fill, concrete=o.concrete, land=o.land, utilities=o.utils, crest=crest_points(o), struts=o.struts, brace=o.brace, remarks=o.remarks, cuts=[dict(fl=c["fl"], points=q) for c, q in cut_points(o)], cut_table=cut_rows(site, o),
                                                  runs=[{k: v for k, v in r.items() if k not in ("line", "zone")} for r in o.runs]) for o in opts]), f, indent=1, default=float)
     return opts, files, pdf
 
