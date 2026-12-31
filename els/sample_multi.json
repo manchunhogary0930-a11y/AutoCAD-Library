@@ -1,0 +1,158 @@
+{
+ "project": "SAMPLE SITE 2 (FICTITIOUS)",
+ "address": "Lot 200, Sample Street",
+ "date": "2026-12-29",
+ "drawing_prefix": "ELS",
+ "site_boundary": [
+  [
+   0,
+   0
+  ],
+  [
+   60,
+   0
+  ],
+  [
+   60,
+   40
+  ],
+  [
+   0,
+   40
+  ]
+ ],
+ "ground_points": [
+  [
+   0,
+   0,
+   10.2
+  ],
+  [
+   60,
+   0,
+   9.6
+  ],
+  [
+   60,
+   40,
+   10.0
+  ],
+  [
+   0,
+   40,
+   10.6
+  ]
+ ],
+ "pile_caps": [
+  {
+   "name": "CAP 1",
+   "formation_level": 6.0,
+   "polygon": [
+    [
+     2,
+     12
+    ],
+    [
+     12,
+     12
+    ],
+    [
+     12,
+     28
+    ],
+    [
+     2,
+     28
+    ]
+   ]
+  },
+  {
+   "name": "CAP 2",
+   "formation_level": 7.0,
+   "polygon": [
+    [
+     30,
+     15
+    ],
+    [
+     40,
+     15
+    ],
+    [
+     40,
+     25
+    ],
+    [
+     30,
+     25
+    ]
+   ]
+  }
+ ],
+ "strata": [
+  {
+   "name": "FILL",
+   "depth": 0,
+   "gamma": 19,
+   "phi": 32,
+   "c": 0,
+   "N": 10
+  },
+  {
+   "name": "CDG",
+   "depth": 3,
+   "gamma": 19,
+   "phi": 35,
+   "c": 5,
+   "N": 25
+  }
+ ],
+ "groundwater_depth": 5,
+ "surcharge": 10,
+ "wall_types": [
+  {
+   "type": "B",
+   "max_height": 3.0,
+   "layers": 0
+  },
+  {
+   "type": "A",
+   "max_height": 4.5,
+   "layers": 1
+  },
+  {
+   "type": "C",
+   "max_height": 6.0,
+   "layers": 2
+  }
+ ],
+ "adjoining_land": [
+  {
+   "name": "LOT 199",
+   "tenure": "private",
+   "borrow": "possible",
+   "polygon": [
+    [
+     -20,
+     -5
+    ],
+    [
+     0,
+     -5
+    ],
+    [
+     0,
+     45
+    ],
+    [
+     -20,
+     45
+    ]
+   ]
+  }
+ ],
+ "parameters": {
+  "max_cut_angle": 30,
+  "min_wall_height": 0.5
+ }
+}

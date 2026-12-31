@@ -1,0 +1,246 @@
+{
+ "project": "SAMPLE SITE 3 (FICTITIOUS)",
+ "address": "Lot 300, Sample Street",
+ "date": "2026-12-30",
+ "drawing_prefix": "STG",
+ "site_boundary": [
+  [
+   0,
+   0
+  ],
+  [
+   60,
+   0
+  ],
+  [
+   60,
+   50
+  ],
+  [
+   0,
+   50
+  ]
+ ],
+ "ground_points": [
+  [
+   30,
+   25,
+   9.0
+  ]
+ ],
+ "pile_caps": [
+  {
+   "name": "CAP",
+   "formation_level": 4.5,
+   "top": 8.0,
+   "backfill": 8.6,
+   "polygon": [
+    [
+     20,
+     3
+    ],
+    [
+     40,
+     3
+    ],
+    [
+     40,
+     20
+    ],
+    [
+     20,
+     20
+    ]
+   ]
+  },
+  {
+   "name": "PODIUM",
+   "formation_level": 6.2,
+   "polygon": [
+    [
+     3,
+     20
+    ],
+    [
+     40,
+     20
+    ],
+    [
+     40,
+     40
+    ],
+    [
+     3,
+     40
+    ]
+   ]
+  }
+ ],
+ "wall_line": [
+  {
+   "name": "SP1",
+   "x": 12,
+   "y": 2,
+   "type": "1"
+  },
+  {
+   "name": "SP2",
+   "x": 17,
+   "y": 2,
+   "type": "2"
+  },
+  {
+   "name": "SP3",
+   "x": 43,
+   "y": 2,
+   "type": "1"
+  },
+  {
+   "name": "SP4",
+   "x": 48,
+   "y": 2
+  }
+ ],
+ "wall_types": [
+  {
+   "type": "1",
+   "max_height": 3.0,
+   "layers": 0
+  },
+  {
+   "type": "2",
+   "max_height": 5.0,
+   "layers": 1
+  }
+ ],
+ "berm_level": 7.0,
+ "strut_level": 7.5,
+ "backfill_level": 9.0,
+ "groundwater_level": 6.0,
+ "surcharge": 10,
+ "soil_cases": [
+  {
+   "name": "design soil",
+   "strata": [
+    {
+     "name": "FILL",
+     "depth": 0,
+     "gamma": 19,
+     "phi": 35,
+     "c": 3
+    },
+    {
+     "name": "CDG",
+     "depth": 5,
+     "gamma": 19,
+     "phi": 36,
+     "c": 5
+    }
+   ]
+  },
+  {
+   "name": "c' 0",
+   "strata": [
+    {
+     "name": "FILL",
+     "depth": 0,
+     "gamma": 19,
+     "phi": 35,
+     "c": 0
+    }
+   ]
+  }
+ ],
+ "adjoining_land": [
+  {
+   "name": "WORKS AREA",
+   "tenure": "government",
+   "borrow": "agreed",
+   "polygon": [
+    [
+     -15,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     50
+    ],
+    [
+     -15,
+     50
+    ]
+   ]
+  },
+  {
+   "name": "SAMPLE ROAD",
+   "tenure": "road",
+   "borrow": "possible",
+   "polygon": [
+    [
+     -15,
+     -20
+    ],
+    [
+     60,
+     -20
+    ],
+    [
+     60,
+     0
+    ],
+    [
+     -15,
+     0
+    ]
+   ]
+  }
+ ],
+ "utilities": [
+  {
+   "name": "DN300 WATER MAIN",
+   "line": [
+    [
+     -15,
+     -8
+    ],
+    [
+     60,
+     -8
+    ]
+   ]
+  }
+ ],
+ "sections": [
+  {
+   "name": "A",
+   "line": [
+    [
+     30,
+     -10
+    ],
+    [
+     30,
+     55
+    ]
+   ]
+  },
+  {
+   "name": "B",
+   "line": [
+    [
+     -10,
+     30
+    ],
+    [
+     60,
+     30
+    ]
+   ]
+  }
+ ],
+ "parameters": {}
+}
