@@ -12,6 +12,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 import els_calc as calc
+import els_scenario as scen
 import els_draw as draw
 import els_stage as S
 
@@ -382,6 +383,7 @@ def build(site, out, comments=()):
     soil = "; ".join(f"{s['name'].lower()} from {s['depth']:g} m, {s['gamma']:g} kN/m3, phi' {s['phi']:g}, c' {s.get('c', 0):g}" for s in d["soil_cases"][0]["strata"])
     basis = [f"Design soil: {soil}. Design groundwater {lv(d['groundwater_level'], 1)}. Surcharge {d.get('surcharge', 10):g} kPa. " + d.get("notes", "These are assumptions: no ground investigation data was given."),
              "Toe levels: free-standing or propped wall, FoS 1.5 on passive resistance, 0.5 m unplanned excavation, 20% extra embedment without struts, rounded down to 0.5 m. Lower floors in front of the wall reduce the passive resistance.",
+             "Design scenarios and factors of safety: GEO Publication No. 1/2023, Global Factor Method. The last sheet of each option lists every scenario with its result. Strut loads include 25% for arching (7.6.2).",
              "F.E.L. means final excavation level. Levels in mPD, coordinates in HK1980 Grid."]
     def finish(doc, name, sheets):
         p = os.path.join(out, name + ".dxf")
@@ -583,7 +585,7 @@ def build(site, out, comments=()):
         rows = [["Mark", "Instrument", "Reading", "Number"]] + [[c, *KIND[c], str(sum(p[0] == c for p in pts))] for c in KIND if any(p[0] == c for p in pts)]
         y = sh.table(x, y, [18, 106, 110, 24], rows, 2.3, "INSTRUMENTS") - 10
         from els import RESP, TRIG
-        y = sh.table(x, y, [82, 40, 40, 40, 40, 40], TRIG[:3], 2.3, "TRIGGER LEVELS (PNAP APP-137, NOVEMBER 2024, PROVISIONAL)") - 10
+        y = sh.table(x, y, [82, 40, 40, 40, 40, 40], TRIG[:3] + [scen.trigger_row(site.egl - min(c["fl"] for c in site.caps))], 2.3, "TRIGGER LEVELS (PNAP APP-137, NOVEMBER 2024, PROVISIONAL; LAST ROW ONLY IF THE ROAD AUTHORITY AGREES)") - 10
         y = sh.table(x, y, [32, 250], RESP, 2.3, "RESPONSE PLAN") - 10
         sh.head(x, y, "NOTES")
         sh.para(x, y - 8, 280, [f"Dewatering: the design water level {lv(d['groundwater_level'], 1)} is above the floors at " + ", ".join(lv(f) for f in sorted({c["fl"] for c in site.caps}) if f < d["groundwater_level"]) + ". A drawdown and settlement assessment (PNAP APP-22) is needed before dewatering, and the lower groundwater trigger comes from it.",
@@ -591,6 +593,13 @@ def build(site, out, comments=()):
                                 "Agree the limits for the water mains, the storm water pipe and the box culvert with WSD, DSD and CEDD. Their limits may be tighter than the table.",
                                 "Limits for wall movement (IN, WT) come from the staged deflection analysis, which is not done yet.",
                                 "Read daily while piling, dewatering or digging next to the instrument, and weekly at other times (proposed). Take initial readings before piling starts."], 2.3)
+        # 7 design scenarios
+        sh = sheet("DESIGN SCENARIOS TO GEO PUBLICATION NO. 1/2023", "NONE")
+        y = scen.draw_table(sh, o.scenarios, 30, 566)
+        for u in o.unmet: y = sh.para(30, y - 6, 640, [f"NOT MET: {u}. The option is marked Needs further design until this is solved."], 3, False)
+        sh.head(30, y - 12, "NOTES")
+        sh.para(30, y - 21, 420, scen.NOTES, 2.8)
+        scen.sketches(sh, o.scenarios, wall=bool(o.runs), strut=bool(o.struts))
         finish(doc, name, sheets)
     # one process per option, because drawing the PDF is slow
     names = [f"{pre}-{o.key}" for o in opts]
@@ -612,7 +621,7 @@ def build(site, out, comments=()):
     pdf = os.path.join(out, f"{pre}_options.pdf")
     book.save(pdf, garbage=4, deflate=True)
     with open(os.path.join(out, f"{pre}_results.json"), "w") as f:
-        json.dump(dict(slopes=fos, options=[dict(key=o.key, status=o.status, length=o.length, steel=o.steel, excavation=o.vol, backfill=o.fill, concrete=o.concrete, land=o.land, utilities=o.utils, crest=crest_points(o), struts=o.struts, brace=o.brace, remarks=o.remarks, cuts=[dict(fl=c["fl"], points=q) for c, q in cut_points(o)], cut_table=cut_rows(site, o),
+        json.dump(dict(slopes=fos, options=[dict(key=o.key, status=o.status, scenarios=[dict(zip(scen.HEAD, r)) for r in o.scenarios[1:]], length=o.length, steel=o.steel, excavation=o.vol, backfill=o.fill, concrete=o.concrete, land=o.land, utilities=o.utils, crest=crest_points(o), struts=o.struts, brace=o.brace, remarks=o.remarks, cuts=[dict(fl=c["fl"], points=q) for c, q in cut_points(o)], cut_table=cut_rows(site, o),
                                                  runs=[{k: v for k, v in r.items() if k not in ("line", "zone")} for r in o.runs]) for o in opts]), f, indent=1, default=float)
     workbook(site, opts, fos, os.path.join(out, f"{pre}_schedules.xlsx"), comments)
     if comments:
@@ -644,6 +653,7 @@ def workbook(site, opts, fos, path, comments):
     for o in opts:
         ws = wb.create_sheet(f"Option {o.key}")
         w = [16, 12, 24, 16, 16, 14, 16, 12, 12, 14, 14, 14]
+        put(ws, "DESIGN SCENARIOS TO GEO 1/2023", [["'" + c if c[:1] == "=" else c for c in r] for r in o.scenarios])
         if o.runs: put(ws, "PILE WALL AND TOE LEVELS", wall_rows(site, o), w)
         if o.struts: put(ws, "STRUTS", [["Strut", "Level (mPD)", "Where", "Wall carried (m)", "Length (m)", "Force (kN)", "Section"]] + [[t["id"], t.get("level", site.d.get("strut_level")), t["at"], round(t["takes"], 1), round(t["L"], 1), round(t["N"]), t["section"]] for t in o.struts])
         wal = [["W1", site.d["strut_level"], f"{r['from']}-{r['to']}", "", r["waling"]] for r in o.runs if "zone" in r] + [["CS / XS", site.brace, q["at"], q["M"], q["section"]] for q in (o.brace or {}).get("waling", [])]

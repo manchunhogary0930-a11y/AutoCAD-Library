@@ -142,6 +142,10 @@ def _wall(site, t, pairs):
         des.append(calc.wall_design(s, s.cap, s.egl, s.q))
     big = max(des, key=lambda w: w["util"])
     row = dict(embed=max(w["embed"] for w in des), section=big["section"]["name"], M=big["M"], util=big["util"])
+    # lowest factor of each GEO 1/2023 limit state over the heights checked
+    low = lambda k: min([w[k] for w in des if w[k] is not None], default=None)
+    row["fos"] = dict(toe=low("fos_toe"), overall=low("fos_overall"), piping=low("piping"), heave=low("heave"), uplift=low("uplift"), short=low("fos_short"))
+    row["ok"] = all(w["ok"] for w in des)
     sup = [x for w in des for x in w["supports"]]
     if sup:
         T = max(x["T"] for x in sup)
@@ -264,7 +268,7 @@ def solve(site):
              status="Not feasible" if refused else "Feasible" if agreed or out.area < 1 else "Subject to consent"),
         dict(key="C", title="Slope inside the site down to a shorter pile wall next to the pile cap", walls=C, sizes=_sizes(site, C), volume=vC, outside=0.0, status="Feasible")]
     for o in opts:
-        if any(z["over"] or z.get("util", 0) > 1 for z in o["sizes"]): o["status"] = "Needs further design"
+        if any(z["over"] or z.get("util", 0) > 1 or not z.get("ok", True) for z in o["sizes"]): o["status"] = "Needs further design"
         if o["key"] != "A" and fos and fos[0][2] < site.a and o["status"] != "Not feasible": o["status"] = "Needs further design"   # slope at the boundary too steep
         o["length"] = sum(w["line"].length for w in o["walls"])
         o["steel"] = sum(z["length"] * (z["h"] + z["embed"]) * 0.19 for z in o["sizes"] if "embed" in z)
@@ -352,6 +356,10 @@ def build(site, out):
         if o["key"] == "B":
             y = sh.table(x, y - 6, [50, 22, 26, 112], [["Land outside the boundary", "Area (m2)", "Can be borrowed", "Consent"]] +
                          [[l["name"], f"{l['area']:.0f}", l["borrow"], l["consent"]] for l in r["land"]], 2.2, "LAND TO BORROW") - 10
+        if any("fos" in z for z in o["sizes"]):
+            show = lambda v: "n/a" if v is None else "No flow" if v > 50 else f"{v:.2f}"
+            y = sh.table(x, y, [22, 32, 32, 32, 32, 32, 32], [["Type", "Toe stability (1.5)", f"Overall ({calc.SLOPE_FOS[1]:g})", "Piping (1.5)", "Base heave (1.5)", "Uplift (1.5)", "Short term in clay (2.0)"]] +
+                         [[z["type"]] + [show(z["fos"][k]) for k in ("toe", "overall", "piping", "heave", "uplift", "short")] for z in o["sizes"] if "fos" in z], 2.2, "LOWEST FACTORS OF SAFETY, GEO 1/2023 TABLE 6.1 (NEEDED)") - 10
         y = sh.table(x, y, [18, 82, 34, 26, 26, 28], [["Option", "Scheme", "Status", "Land outside (m2)", "Wall length (m)", "Excavation (m3)"]] +
                      [[q["key"], q["title"], q["status"], f"{q['outside']:.0f}", f"{q['length']:.0f}", f"{q['volume']:.0f}"] for q in r["options"]], 2.2, "COMPARISON OF OPTIONS") - 10
         notes = [f"Open cut angle {site.a:g} degrees. The final excavation outline includes the working space.",

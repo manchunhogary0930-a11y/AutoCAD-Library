@@ -16,6 +16,8 @@ from shapely.ops import unary_union
 
 GW = 9.81
 FS_TOE, FS_HYD, FS_HEAVE, F_STRUCT = 1.5, 1.5, 1.5, 1.4   # APP-57 para 7, App A 2.3.1; EP1 Table 6.1
+FS_TOTAL = 2.0                                            # passive resistance of clay on su, EP1 Table 6.1
+ARCHING = 1.25                                            # single support by limit equilibrium, EP1 7.6.2
 E_STEEL = 205000.0                                        # MPa
 
 DEFAULTS = dict(
@@ -26,7 +28,7 @@ DEFAULTS = dict(
     cantilever_max=3.0, max_strut_unsupported=9.0, over_excavation=0.5,
     gwl_rise=1.0, water_model="seepage", consequence_category=1,
     boundary_margin=0.3, batter_berm=1.0, settlement_ratio=0.003,
-    tieback_angle=20.0, tieback_spacing=3.0, tieback_bond_kpa=100.0, tieback_fos=3.0, tieback_hole=0.15,
+    tieback_angle=20.0, tieback_spacing=3.0, tieback_bond_kpa=100.0, tieback_fos=3.0, tieback_hole=0.15, pressure_relief=False,
     steel_py=265.0, frame_py=345.0, u_pile_factor=0.8,
 )
 KEYS = set("project address drawing_prefix date site_boundary pile_caps cap_thickness ground_level formation_level groundwater_high "
@@ -88,8 +90,8 @@ class Site:
         # Design groundwater, EP1 6.5.1
         gwl = float(d["groundwater_high"])
         self.gwl_obs = gwl
-        self.gwl = gwl + self.p["gwl_rise"] if gwl >= self.fl else max(gwl + self.p["gwl_rise"], self.fl + self.H / 3)
-        self.gwl = min(self.gwl, self.egl)
+        self.gwl_low = d.get("groundwater_low")
+        self.gwl = min(dgwl(gwl, self.fl, self.H, self.p["gwl_rise"]), self.egl)
 
     def layer(self, lvl):
         cur = self.strata[0]
@@ -106,6 +108,12 @@ class Site:
             if s["top"] > lo and bot < self.egl:
                 out.append(s)
         return out
+
+
+def dgwl(gwl, fl, H, rise):
+    """Design groundwater level for ULS: the highest level plus a rise, or at least a third of the excavated depth
+    above formation where the water was observed below it (EP1 6.5.1)."""
+    return gwl + rise if gwl >= fl else max(gwl + rise, fl + H / 3)
 
 
 def _poly(pts, name):
@@ -128,8 +136,9 @@ def submission(site):
 
 
 # ---------------------------------------------------------------- walls
-def _profile(site, top, dig, toe, q, dz=0.05):
-    """Active + water pressure behind and passive + water in front, at slice mid-points."""
+def _profile(site, top, dig, toe, q, dz=0.05, short=False):
+    """Active + water pressure behind and passive + water in front, at slice mid-points. With `short`, layers that have
+    su are undrained: total stress, no separate water pressure, and at least a water-filled tension crack behind."""
     n = max(4, int(round((top - toe) / dz)))
     edge = np.linspace(top, toe, n + 1)
     mid, h = (edge[:-1] + edge[1:]) / 2, (top - toe) / n
@@ -153,35 +162,181 @@ def _profile(site, top, dig, toe, q, dz=0.05):
         sv += g * h / 2
         pa[k] = max(ka * max(sv - ur[k], 0) - 2 * c * math.sqrt(ka), 0)
         sv += g * h / 2
+        su = s.get("su") if short else None
         if z < dig:
             sp += g * h / 2
-            pp[k] = kp * max(sp - ul[k], 0) + 2 * c * math.sqrt(kp)
+            pp[k] = kp * max(sp - ul[k], 0) + 2 * c * math.sqrt(kp) if not su else sp + 2 * su
             sp += g * h / 2
+        if su:
+            pa[k] = max(sv - g * h / 2 - 2 * su, GW * max(min(site.gwl, top) - z, 0))
+            ur[k] = ul[k] = 0
     return mid, h, pa, pp, ur - ul
 
 
-def _embed(site, top, dig, q, strut):
+def _fs(site, z, short):
+    """Factor on passive resistance: 1.5 on effective stress, 2.0 on undrained strength (EP1 Table 6.1)."""
+    return np.array([FS_TOTAL if site.layer(k).get("su") else FS_TOE for k in z]) if short else FS_TOE
+
+
+def _embed(site, top, dig, q, strut, short=False):
     """Shallowest toe level meeting FoS 1.5 on passive (moments about lowest strut, or toe if cantilever)."""
     d = 0.3
     while d < 40:
-        z, h, pa, pp, w = _profile(site, top, dig, dig - d, q, 0.1)
+        z, h, pa, pp, w = _profile(site, top, dig, dig - d, q, 0.1, short)
+        fs = _fs(site, z, short)
         if strut is None:
             arm = z - (dig - d)
-            m = ((pa + w - pp / FS_TOE) * arm * h).sum()
+            m = ((pa + w - pp / fs) * arm * h).sum()
         else:
             sel = z < strut
             arm = strut - z[sel]
-            m = ((pa + w - pp / FS_TOE)[sel] * arm * h).sum()
+            m = ((pa + w - pp / fs)[sel] * arm * h).sum()
         if m <= 0:
             return d
         d += 0.1
     raise ValueError("No stable embedment found within 40 m; check strata and groundwater input")
 
 
-def _stage(site, top, dig, toe, q, struts):
-    """Strut forces (kN/m) and largest wall moment (kNm/m) for one stage, hinges at struts below the first."""
+def toe_fos(site, top, dig, toe, q, strut, short=False):
+    """FoS on passive resistance at the toe level drawn, EP1 7.3 (gross pressure method). A cantilever is checked at the
+    simplified depth do, that is without the extra 20%. Returns the lowest ratio to the factor needed, times 1.5 or 2.0."""
+    if strut is None: toe = dig - (dig - toe) / 1.2
+    z, h, pa, pp, w = _profile(site, top, dig, toe, q, short=short)
+    need = _fs(site, z, short)
+    if strut is None: arm, sel = z - toe, np.ones(len(z), bool)
+    else: arm, sel = strut - z, z < strut
+    push = ((pa + w)[sel] * arm[sel]).sum()
+    ratio = (pp / need * arm)[sel].sum() / push if push > 0 else 99
+    return float(min(ratio * (FS_TOTAL if short else FS_TOE), 99))
+
+
+def tail_ok(site, top, dig, toe, q):
+    """Cantilever: can the 20% extra depth supply the toe force R of the simplified model? EP1 7.3.1. The surcharge
+    behind the wall would help here, so it is left out."""
+    do = dig - (dig - toe) / 1.2
     z, h, pa, pp, w = _profile(site, top, dig, toe, q)
-    load = pa + w - pp / FS_TOE
+    up = z > do
+    R = ((pp / FS_TOE - pa - w)[up]).sum() * h
+    got = 0.0
+    for k in np.where(~up)[0]:
+        s = site.layer(z[k]); f = math.radians(s["phi"]); kp = math.tan(math.pi / 4 + f / 2) ** 2; ka = 1 / kp
+        sv = lambda a: sum(l["gamma"] * max(min(a, l["top"]) - max(z[k], site.strata[i + 1]["top"] if i + 1 < len(site.strata) else -1e9), 0) for i, l in enumerate(site.strata))
+        back, front = sv(top) - GW * max(site.gwl - z[k], 0), sv(dig) - GW * max(min(site.gwl, dig) - z[k], 0)
+        got += (kp * max(back, 0) / FS_TOE - ka * max(front, 0)) * h
+    return bool(got >= R), float(R), float(got)
+
+
+def apparent(site, top, dig, q, struts):
+    """Support loads (kN/m) of a multi-level strutted wall from the apparent pressure diagrams, EP1 Fig 7.20 (Peck 1969).
+    Below water the sand diagram uses the submerged weight and the water pressure is added."""
+    H = top - dig
+    z = np.linspace(dig, top, 401); z = (z[:-1] + z[1:]) / 2; dz = H / 400
+    lay = [site.layer(k) for k in z]
+    g = float(np.mean([l["gamma"] for l in lay]))
+    clay = [l["su"] for l in lay if l.get("su")]
+    if len(clay) > 200:
+        su, y = float(np.mean(clay)), top - z
+        if g * H / su > 4: p = (g * H - 4 * su) * np.minimum(y / (.25 * H), 1); kind = "soft to medium clay"
+        else: p = .3 * g * H * np.minimum(np.minimum(y, H - y) / (.25 * H), 1); kind = "stiff clay"
+        p = np.maximum(p, GW * np.maximum(site.gwl - z, 0))
+    else:
+        ka = float(np.mean([l.get("Ka", math.tan(math.pi / 4 - math.radians(l["phi"]) / 2) ** 2) for l in lay]))
+        wet = max(min(site.gwl, top) - dig, 0)
+        p = np.full(400, .65 * ka * (g * H - GW * wet)) + GW * np.maximum(min(site.gwl, top) - z, 0)
+        kind = "sand"
+    ka = float(np.mean([math.tan(math.pi / 4 - math.radians(0 if l.get("su") and len(clay) > 200 else l["phi"]) / 2) ** 2 for l in lay]))
+    p = p + ka * q
+    cut = [top] + [(a + b) / 2 for a, b in zip(struts, struts[1:])] + [(struts[-1] + dig) / 2]
+    return [float(p[(z <= a) & (z > b)].sum() * dz) for a, b in zip(cut, cut[1:])], kind
+
+
+def base_heave(site, top, dig, q, B, L):
+    """Lowest FoS against base heave over the clays (su) at or below the dig level, EP1 Fig 7.7: Bjerrum & Eide for H/B > 1,
+    Terzaghi (Nc 5.7) otherwise. The wall below the dig is ignored. None without such clay."""
+    H = top - dig
+    best = None
+    for i, st in enumerate(site.strata):
+        bot = site.strata[i + 1]["top"] if i + 1 < len(site.strata) else -1e9
+        if not st.get("su") or bot >= dig or st["top"] <= dig - .7 * B: continue
+        cut = [(l, max(min(top, l["top"]) - max(dig, site.strata[k + 1]["top"] if k + 1 < len(site.strata) else -1e9), 0)) for k, l in enumerate(site.strata)]
+        wt = sum(l["gamma"] * t for l, t in cut)
+        if H / B > 1:
+            nc, name = min(5.14 * (1 + .2 * min(H / B, 2.5)) * (1 + .2 * B / L), 9), "Bjerrum & Eide"
+            fs = st["su"] * nc / (wt + q)
+        else:
+            D = min(.7 * B, max(dig - max(bot, -1e8 if site.rock is None else site.rock), .1)) if bot > -1e8 or site.rock is not None else .7 * B
+            side = sum(l["su"] * t for l, t in cut if l.get("su")) / D        # shear on the side of the block, clay layers only
+            fs, name = st["su"] * 5.7 / max(wt + q - side, 1), "Terzaghi"
+        if best is None or fs < best[0]: best = (float(min(fs, 99)), name, bot)
+    return best
+
+
+def uplift(site, dig):
+    """Lowest FoS against uplift of a low permeability layer (su, or "impermeable": true) over a permeable one, EP1 7.5.2
+    and Fig 7.11, with the hydrostatic pressure before dewatering. None where no such layer has its base below the dig."""
+    best = None
+    tight = lambda l: bool(l.get("su") or l.get("impermeable"))
+    for i, l in enumerate(site.strata[:-1]):
+        base = site.strata[i + 1]["top"]
+        if not tight(l) or tight(site.strata[i + 1]) or base >= dig or site.gwl <= base: continue
+        if site.rock is not None and base <= site.rock: continue
+        wt = sum(m["gamma"] * max(min(dig, m["top"]) - max(base, site.strata[k + 1]["top"] if k + 1 < len(site.strata) else -1e9), 0) for k, m in enumerate(site.strata))
+        fs = wt / (GW * (site.gwl - base))
+        if best is None or fs < best[0]: best = (float(fs), l["name"], base)
+    return best
+
+
+def overall(site, top, dig, toe, q, short=False):
+    """Lowest simplified Bishop FoS of circles that pass at or below the wall toe (at x = 0, excavation on the left),
+    EP1 6.2.1 and 7.2. The wall gives no shear. None where rock at the toe leaves no such circle."""
+    H, D = top - dig, max(dig - toe, .1)
+    if site.rock is not None and toe <= site.rock + .05: return None
+    tops = np.array([s["top"] for s in site.strata]); tops[0] = 1e9
+    bots = np.r_[tops[1:], -1e9]
+    g, c, tp = (np.array([s.get(k, 0.0) for s in site.strata], float) for k in ("gamma", "c", "phi"))
+    tp = np.tan(np.radians(tp))
+    if short:
+        for i, s in enumerate(site.strata):
+            if s.get("su"): c[i], tp[i] = s["su"], 0.0
+    hr, hl = min(site.gwl, top), min(site.gwl, dig)
+    ht = toe if hr <= toe else toe + 2 * (hr - toe) * max(hl - toe, 0) / max((hr - toe) + (hl - toe), 1e-6)
+    n, best = 30, None
+    for xc in np.linspace(-1.2, .6, 10) * (H + D):
+        for yc in top + np.linspace(.05, 2.5, 8) * (H + D):
+            r0 = math.hypot(xc, yc - toe)
+            for R in (r0, r0 + .15 * D, r0 + .5 * D, r0 + D):
+                if site.rock is not None and yc - R < site.rock: continue
+                xr = xc + math.sqrt(R * R - (yc - top) ** 2) if R > yc - top else -1
+                xl = xc - math.sqrt(R * R - (yc - dig) ** 2)
+                if xr <= .2 or xl >= -.2: continue
+                e = np.linspace(xl, xr, n + 1)
+                x, w = (e[:-1] + e[1:]) / 2, (xr - xl) / n
+                yb = yc - np.sqrt(np.maximum(R * R - (x - xc) ** 2, 0))
+                ys = np.where(x > 0, top, dig)
+                if ((ys - yb) < -.01).any(): yb = np.minimum(yb, ys)
+                W = (g[:, None] * np.maximum(np.minimum(ys, tops[:, None]) - np.maximum(yb, bots[:, None]), 0)).sum(0) * w + np.where(x > 0, q * w, 0)
+                li = np.array([np.nonzero(tops >= y)[0][-1] for y in yb])
+                f = np.minimum(np.abs(x) / D, 1)
+                u = GW * np.maximum(np.where(x > 0, ht + (hr - ht) * f, ht + (hl - ht) * f) - yb, 0)
+                u = np.where(tp[li] > 0, u, 0)
+                sa = (x - xc) / R
+                ca = np.sqrt(np.maximum(1 - sa * sa, 1e-6))
+                drive = (W * sa).sum()
+                if drive <= 0: continue
+                F = 1.5
+                for _ in range(30):
+                    ma = np.maximum(ca + sa * tp[li] / F, .2)
+                    Fn = ((c[li] * w + np.maximum(W - u * w, 0) * tp[li]) / ma).sum() / drive
+                    if abs(Fn - F) < 1e-3: break
+                    F = Fn
+                if best is None or Fn < best: best = Fn
+    return None if best is None else float(min(best, 99))
+
+
+def _stage(site, top, dig, toe, q, struts, short=False):
+    """Strut forces (kN/m) and largest wall moment (kNm/m) for one stage, hinges at struts below the first."""
+    z, h, pa, pp, w = _profile(site, top, dig, toe, q, short=short)
+    load = pa + w - pp / _fs(site, z, short)
     T = [0.0] * len(struts)
     if not struts:
         m = [(load[:k] * (z[:k] - z[k - 1])).sum() * h for k in range(1, len(z))]
@@ -249,8 +404,18 @@ def diagonals(W, s):
     return max(1, math.ceil((W / s - 1) / 2 - 1e-6))
 
 
-def wall_design(site, line, top, q, tied=False):
-    """Size an embedded wall on plan line `line` (Polygon), wall head at level `top`."""
+def piping(site, toe):
+    """FoS against piping at the wall toe with linear seepage, EP1 Fig 7.10. 99 where there is no upward flow."""
+    d = site.fl - toe
+    if site.gwl <= site.fl or d <= 0: return 99.0
+    s = site.layer((toe + site.fl) / 2)
+    head = 2 * (site.gwl - toe) * d / ((site.gwl - toe) + d) - d
+    return (s["gamma"] - GW) * d / (GW * head)
+
+
+def wall_design(site, line, top, q, tied=False, full=True):
+    """Size an embedded wall on plan line `line` (Polygon), wall head at level `top`. `full` adds the overall stability
+    search, which is slow; els_stage.py runs it once per wall length instead."""
     p, notes = site.p, []
     H = top - site.fl
     dig = site.fl - p["over_excavation"]
@@ -278,18 +443,28 @@ def wall_design(site, line, top, q, tied=False):
     if not struts:
         d *= 1.2                                   # EP1 7.3.1 simplified cantilever
     crit = "toe stability"
-    # piping, EP1 Fig 7.10
-    def piping(d):
-        toe = site.fl - d
-        if site.gwl <= site.fl:
-            return 99.0
-        s = site.layer((toe + site.fl) / 2)
-        head = 2 * (site.gwl - toe) * d / ((site.gwl - toe) + d) - d
-        return (s["gamma"] - GW) * d / (GW * head)
-    while p["water_model"] == "seepage" and piping(d) < FS_HYD and d < 40:
+    clay = any(s.get("su") for s in site.strata)
+    short = None
+    if clay:                                       # total stress case, EP1 2.2.1 and Table 6.1
+        try:
+            short = (_embed(site, top, dig, q, struts[-1] if struts else None, True) + p["over_excavation"]) * (1 if struts else 1.2)
+            if short > d: d, crit = short, "short-term toe stability"
+        except ValueError:
+            notes.append(("Major", "Short-term toe stability cannot be reached: the clay is too weak for FoS 2.0 on its undrained strength at any depth to 40 m. Improve the ground or change the support."))
+    while p["water_model"] == "seepage" and piping(site, site.fl - d) < FS_HYD and d < 40:
         d += 0.1
         crit = "piping"
     toe = math.floor((site.fl - d) * 10) / 10
+    W_, L_ = _rect(line)[4], _rect(line)[3]
+    fos_all, target = None, SLOPE_FOS[int(p["consequence_category"])]
+    def slip(): return min([f for f in [overall(site, top, dig, toe, q)] + ([overall(site, top, dig, toe, q, True)] if clay else []) if f is not None], default=None)
+    if full:                                       # a deeper wall pushes the slip surface down, EP1 6.2.1
+        toe0, fos_all = toe, slip()
+        while fos_all is not None and fos_all < target and toe > toe0 - 6 and (site.rock is None or toe > site.rock):
+            toe = round(toe - 1, 1); fos_all = slip(); crit = "overall stability"
+        if fos_all is not None and fos_all < target:
+            toe, crit = toe0, "toe stability"; fos_all = slip()
+            notes.append(("Major", f"Overall stability FoS is {fos_all:.2f}, below {target:g}, and a wall 6 m deeper does not cure it. Improve the ground or change the scheme."))
     # wall type, EP1 3.2
     nmax = max([s.get("N", 0) for s in site.strata if s["top"] > toe] or [0])
     obstruct = any(s.get("obstructions") for s in site.strata if s["top"] > toe)
@@ -314,9 +489,21 @@ def wall_design(site, line, top, q, tied=False):
         dg = lv[k] if k < len(struts) else dig
         T, M = _stage(site, top, dg, toe, q, struts[:k])
         stages.append(dict(struts=k, dig=round(dg if k < len(struts) else site.fl, 2), T=[round(float(t), 1) for t in T], M=round(float(M), 1)))
+        if short is not None:
+            Ts, Ms = _stage(site, top, dg, toe, q, struts[:k], True)
+            T, M = [max(a, b) for a, b in zip(T, Ts)], max(M, Ms)
         for i, t in enumerate(T):
             env[i] = max(env[i], float(t))
         Mmax = max(Mmax, float(M))
+    load_rule = None
+    if len(struts) == 1:
+        env = [ARCHING * t for t in env]
+        load_rule = "limit equilibrium + 25% for arching"
+    elif struts and not tied:
+        app, soil = apparent(site, top, dig, q, struts)
+        load_rule = f"larger of staged limit equilibrium and apparent pressure ({soil})"
+        env = [max(a, b) for a, b in zip(env, app)]
+    elif struts: load_rule = "staged limit equilibrium"
     # section
     Zreq = F_STRUCT * Mmax * 1000 / p["steel_py"]
     pick = None
@@ -374,30 +561,39 @@ def wall_design(site, line, top, q, tied=False):
             m = main or STRUT[-1]
             row.update(N=round(N), Nd=round(Nd), main=m[0], main_kg=m[1] * .785, diag=(diag or STRUT[-1])[0], le=round(le, 1))
         sup.append(row)
-    # base heave, EP1 Fig 7.7 (Bjerrum & Eide), only where a clay with su lies at or below formation
-    heave, cut_off = None, True
-    for i, st in enumerate(site.strata):
-        bot = site.strata[i + 1]["top"] if i + 1 < len(site.strata) else -1e9
-        if st.get("su") and bot < site.fl and st["top"] > site.fl - 0.7 * W:
-            nc = min(5.14 * (1 + 0.2 * min(H / W, 2.5)) * (1 + 0.2 * W / L), 9)
-            g = np.mean([x["gamma"] for x in site.cut_layers()])
-            fs = st["su"] * nc / (g * H + q)
-            heave = min(heave or 99, fs)
-            cut_off &= toe <= bot
+    # base heave, EP1 Fig 7.7, only where a clay with su lies at or below formation
+    hv = base_heave(site, top, site.fl, q, W_, L_)
+    heave = hv and hv[0]
     if heave is not None and heave < FS_HEAVE:
-        notes.append(("Major", f"Base heave FoS is {heave:.2f}, below 1.5, before any help from the wall below formation. " +
-                      ("The wall passes through the clay; justify that in the detailed design." if cut_off else "Take the wall through the clay or improve the ground.")))
-    if any(st.get("su") and st["top"] > toe for st in site.strata):
-        notes.append(("Major", "The wall is checked with drained strengths only. Clay with su also needs a short-term (total stress) check, with FoS 2.0 on passive resistance."))
+        notes.append(("Major", f"Base heave FoS is {heave:.2f} ({hv[1]}), below 1.5, before any help from the wall below formation. " +
+                      ("The wall passes through the clay; justify that in the detailed design." if toe <= hv[2] else "Take the wall through the clay or improve the ground.")))
+    up = uplift(site, site.fl)
+    if up and up[0] < FS_HYD:
+        notes.append(("Query" if p["pressure_relief"] else "Major", f"Uplift FoS of the {up[1]} is {up[0]:.2f}, below 1.5, with the water pressure under it as before dewatering. " +
+                      ("Pressure relief below the layer is assumed; design it and check the drawdown outside." if p["pressure_relief"] else "Relieve the pressure below the layer (relief holes or dewatering) or cut it off.")))
     if kind == "sheet" and nmax > 30:
         notes.append(("Major", f"SPT N reaches {nmax}. Pre-boring is needed to get the sheet piles to toe level."))
-    fos_p = piping(site.fl - toe) if p["water_model"] == "seepage" else None
+    fos_p = piping(site, toe) if p["water_model"] == "seepage" else None
+    if socket:
+        fos_p = None                               # the path is through rock: a cut-off question, not a soil one
+        if site.gwl > site.fl: notes.append(("Query", "The wall is cut off in rock. Grout the rock fissures below the toe if the inflow needs it (EP1 3.2.6, 4.3.2)."))
     if fos_p is not None and fos_p < FS_HYD:
         notes.append(("Major", f"Piping FoS is {fos_p:.2f}, below 1.5. Provide a cut-off into rock (grout curtain) or a relief system."))
-    return dict(kind=kind, why=why, H=round(H, 2), top=round(top, 2), toe=toe, embed=round(site.fl - toe, 1), governed_by="rock socket" if socket else crit,
+    low = struts[-1] if struts else None
+    fos_t = toe_fos(site, top, dig, toe, q, low)
+    fos_s = toe_fos(site, top, dig, toe, q, low, True) if clay else None
+    keep = site.gwl
+    site.gwl = min(keep + 1, site.egl)             # sensitivity to 1 m more water, EP1 6.5.1
+    fos_w = toe_fos(site, top, dig, toe, q, low)
+    site.gwl = keep
+    tail = tail_ok(site, top, dig, toe, q)[0] if not struts and not socket else None
+    if tail is False: notes.append(("Major", "The 20% extra embedment of the cantilever does not supply the toe force. Deepen the wall."))
+    return dict(fos_toe=round(fos_t, 2), fos_short=None if fos_s is None else round(fos_s, 2), fos_water=round(fos_w, 2), fos_overall=None if fos_all is None else round(fos_all, 2),
+                target_overall=target, uplift=up and round(up[0], 2), uplift_layer=up and up[1], heave_method=hv and hv[1], tail=tail, load_rule=load_rule, over=p["over_excavation"], socket=socket,
+                kind=kind, why=why, H=round(H, 2), top=round(top, 2), toe=toe, embed=round(site.fl - toe, 1), governed_by="rock socket" if socket else crit,
                 struts=struts, stages=stages, M=round(Mmax, 0), section=pick, util=round(util, 2), supports=sup, tied=tied,
                 piping=None if fos_p is None else round(min(fos_p, 99), 2), heave=None if heave is None else round(heave, 2),
-                ok=not any(n[0] == "Major" and ("overstressed" in n[1] or "No listed wall" in n[1] or "bond length" in n[1] or "Base heave" in n[1]) for n in notes),
+                ok=not any(n[0] == "Major" and ("overstressed" in n[1] or "No listed wall" in n[1] or "bond length" in n[1] or "Base heave" in n[1] or "Overall stability" in n[1] or "Uplift FoS" in n[1] or "Short-term toe" in n[1] or "Piping FoS" in n[1] or "20% extra" in n[1]) for n in notes),
                 curtain=(kind == "pipe" and site.gwl > site.fl), q=round(q, 1), L=L, W=W, notes=notes)
 
 
