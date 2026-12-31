@@ -10,6 +10,7 @@ import numpy as np
 
 import els
 import els_calc as c
+import els_scenario as sc
 import els_site
 from shapely.geometry import Point
 
@@ -133,7 +134,7 @@ class Rules(unittest.TestCase):
         self.assertLess(o["A"]["wall"]["heave"], 1.5)
         self.assertEqual(o["A"]["status"], "Needs further design")
         self.assertEqual(o["A"]["wall"]["kind"], "pipe")      # no sheet pile carries it
-        self.assertTrue(any("short-term" in n[1] for n in o["A"]["notes"]))
+        self.assertTrue(o["A"]["wall"]["fos_short"] is not None)
 
     def test_overstressed_is_not_feasible(self):
         _, r, o = self.opts(parameters=dict(wall_type="sheet"), formation_level=-12.0)
@@ -240,7 +241,8 @@ class Stages(unittest.TestCase):
         w = self.opts["A"].walls[1]
         r = next(r for r in w["runs"] if r["length"] > 15)
         cs = self.S._calc_site(self.site, self.d["soil_cases"][0], r["cases"][0]["eff"], 0, .5)
-        cs.gwl = 6.0
+        cs.gwl = self.S._gwl(self.site, cs.fl)
+        self.assertAlmostEqual(cs.gwl, 6.2 + 2.8 / 3, delta=.01)      # given water +6.0 is below the dig: a third of the depth
         self.assertAlmostEqual(c.wall_design(cs, cs.cap, cs.egl, cs.q)["toe"], r["cases"][0]["toe"], delta=.15)
 
     def test_lower_floor_in_front_deepens_the_toe(self):
@@ -381,9 +383,107 @@ class Stages(unittest.TestCase):
                 for l in q.layouts:
                     for e in l.query("TEXT"): self.assertLess(len(e.dxf.text), 240)      # longer text breaks the DWG converter
             p = pymupdf.open(pdf)
-            self.assertEqual((len(files), len(p), n), (5, 24, 24))
+            self.assertEqual((len(files), len(p), n), (5, 28, 28))
             text = "".join(g.get_text() for g in p)
             for w in ("TOE LEVEL", "CREST POINTS", "OPEN CUT EXTENT OF EACH PILE CAP LEVEL", "SECTION A", "STAGE 3: BACKFILL", "TRIGGER LEVELS", "MONITORING PLAN"): self.assertIn(w, text)
+
+
+class Scenarios(unittest.TestCase):
+    """GEO Publication No. 1/2023 limit states against hand calculations."""
+    def clay(self, **kw):
+        d = dict(site_boundary=[[-60, -60], [60, -60], [60, 60], [-60, 60]], pile_caps=[dict(name="C", polygon=[[-5, -10], [5, -10], [5, 10], [-5, 10]])],
+                 ground_level=0, formation_level=-4, groundwater_high=-30, surcharge=0, strata=[dict(name="CLAY", top=0, gamma=18, phi=25, su=40)])
+        d.update(kw)
+        return c.Site(d)
+
+    def test_design_water(self):
+        self.assertEqual(c.dgwl(3, 0, 6, 1.5), 4.5)                 # observed above formation: add the rise
+        self.assertEqual(c.dgwl(-5, 0, 6, 1), 2)                    # observed below formation: a third of the depth
+
+    def test_settlement_triggers(self):                             # worked figures in 9.2.2.3
+        self.assertEqual(sc.triggers(10)[2:], [20, 30, 50]); self.assertEqual(sc.triggers(25)[2:], [20, 60, 100]); self.assertEqual(sc.triggers(5), [10, 15, 20, 25, 30])
+
+    def test_toe_fos_matches_embedment(self):
+        s = site()
+        for strut in (None, 2.0):
+            d = c._embed(s, 5, -1, 20, strut)
+            toe = -1 - d * (1.2 if strut is None else 1)
+            self.assertAlmostEqual(c.toe_fos(s, 5, -1, toe, 20, strut), 1.5, delta=.06)
+
+    def test_short_term_toe(self):
+        # propped at -1, dug to -4, clay su 20 to -7 over sand phi' 35, dry, unit weight 18 throughout
+        s = self.clay(strata=[dict(name="CLAY", top=0, gamma=18, phi=25, su=20), dict(name="SAND", top=-7, gamma=18, phi=35)]); s.gwl = -60
+        d = c._embed(s, 0, -4, 0, -1.0, True)
+        ka = math.tan(math.radians(27.5)) ** 2
+        back = lambda z: max(18 * z - 40, 0) if z < 7 else ka * 18 * z
+        front = lambda z: 0 if z < 4 else (18 * (z - 4) + 40) / 2 if z < 7 else 18 * (z - 4) / ka / 1.5
+        f = lambda d: sum((back(z) - front(z)) * (z - 1) * .001 for z in (1 + .001 * i for i in range(int((3 + d) * 1000))))
+        self.assertGreater(d, 3); self.assertLess(f(d), 5); self.assertGreater(f(d - .25), 0)
+        weak = self.clay(strata=[dict(name="CLAY", top=0, gamma=18, phi=25, su=8)])
+        w = c.wall_design(weak, weak.cap, 0, 0)
+        self.assertFalse(w["ok"]); self.assertTrue(any("Short-term toe" in n[1] for n in w["notes"]))
+
+    def test_base_heave(self):
+        s = self.clay()
+        # H/B 0.4: Terzaghi, 40 x 5.7 / (4 x 18 - 40 x 4 / 7)
+        f, name, _ = c.base_heave(s, 0, -4, 0, 10, 20)
+        self.assertEqual(name, "Terzaghi"); self.assertAlmostEqual(f, 228 / (72 - 160 / 7), delta=.01)
+        # H/B 2, B/L 0.5: Nc = 5.14 x 1.4 x 1.1 = 7.92, Fig 7.7 reads about 7.8
+        f, name, _ = c.base_heave(s, 0, -8, 10, 4, 8)
+        self.assertEqual(name, "Bjerrum & Eide"); self.assertAlmostEqual(f, 40 * 7.916 / 154, delta=.01)
+        self.assertIsNone(c.base_heave(site(), 5, -.5, 20, 10, 20))
+
+    def test_uplift(self):
+        # dig -4; clay -2 to -7 over sand; water -1: 3 x 17 / (9.81 x 6)
+        st = [dict(name="FILL", top=0, gamma=19, phi=32), dict(name="CLAY", top=-2, gamma=17, phi=24, su=30), dict(name="SAND", top=-7, gamma=19, phi=34)]
+        s = self.clay(strata=st, groundwater_high=-2)
+        f, name, base = c.uplift(s, -4)
+        self.assertAlmostEqual(f, 51 / (9.81 * 6), delta=.001); self.assertEqual((name, base), ("CLAY", -7))
+        w = c.wall_design(s, s.cap, 0, 0)
+        self.assertFalse(w["ok"])
+        s = self.clay(strata=st, groundwater_high=-2, parameters=dict(pressure_relief=True))
+        self.assertFalse(any(n[0] == "Major" and "Uplift" in n[1] for n in c.wall_design(s, s.cap, 0, 0)["notes"]))
+
+    def test_support_loads(self):
+        s = site(groundwater_high=-30, strata=[dict(name="S", top=5, gamma=19, phi=35)]); s.gwl = -60
+        ka = math.tan(math.radians(27.5)) ** 2
+        T, kind = c.apparent(s, 5, -5, 0, [4, 1, -2])               # 0.65 Ka g H over 2.5, 3 and 3 m
+        for a, b in zip(T, (2.5, 3, 3)): self.assertAlmostEqual(a, .65 * ka * 190 * b, delta=1)
+        self.assertEqual(kind, "sand")
+        s = site(formation_level=1.5, parameters=dict(strut_layers=1))
+        w = c.wall_design(s, s.cap, 5, 20)
+        self.assertAlmostEqual(w["supports"][0]["T"], 1.25 * max(q["T"][0] for q in w["stages"] if q["T"]), delta=.6)
+
+    def test_overall_stability(self):
+        # undrained, uniform su: every circle by exact moments, 60 x 60 centres, against the coarse search
+        s = self.clay()
+        H, D, su, g = 6, 3, 40, 18
+        best = 99
+        for i in range(60):
+            for j in range(60):
+                xc, yc = -9 + i * .3, .2 + j * .4
+                for R in (math.hypot(xc, yc + H + D) + k for k in (0, .45, 1.5, 3)):
+                    if R <= yc + H: continue
+                    xr, xl = xc + math.sqrt(R * R - yc * yc), xc - math.sqrt(R * R - (yc + H) ** 2)
+                    if xr <= .2 or xl >= -.2: continue
+                    arc = math.pi - math.asin(min((yc) / R, 1)) - math.asin(min((yc + H) / R, 1))
+                    m = g * H * (((xr - xc) ** 2) - xc ** 2) / 2      # the block above the dig level drives; the rest balances about the centre
+                    # less the soil above the dig level that lies outside the circle
+                    lost = sum(g * max((yc - math.sqrt(max(R * R - (x - xc) ** 2, 0))) + H, 0) * (x - xc) * .05 for x in (.025 + .05 * k for k in range(int(xr / .05))))
+                    m -= lost
+                    if m > 0: best = min(best, su * arc * R * R / m)
+        self.assertAlmostEqual(c.overall(s, 0, -H, -H - D, 0, True), best, delta=.06 * best)
+        rock = self.clay(rockhead_level=-9)
+        self.assertIsNone(c.overall(rock, 0, -6, -10, 0))
+
+    def test_table(self):
+        s = site()
+        for o in c.options(s)["options"]:
+            rows = sc.simple(s, o)
+            self.assertTrue(all(len(r) == 7 for r in rows)); self.assertEqual(sum(r[-1] == "NOT MET" for r in rows), 0)
+            ref = {r[0] for r in rows}
+            self.assertTrue({"G1", "G2", "G3", "G4", "S2", "S3"} <= ref)
+            self.assertTrue({"U1", "U5", "U6", "U7", "U8", "S1"} <= ref if "wall" in o else {"U1a", "U6"} <= ref)
 
 
 class Output(unittest.TestCase):

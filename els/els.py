@@ -4,7 +4,7 @@
     python3 els.py site.json out_dir [--dwg]
 
 Writes at least three options, each as its own DXF, plus one combined PDF, the same PDF with review
-mark-ups, a schedule workbook and a results file. Needs: pip install ezdxf shapely pymupdf openpyxl matplotlib
+mark-ups, a schedule workbook and a results file. Needs: pip install ezdxf shapely numpy pymupdf openpyxl contourpy
 """
 import json
 import math
@@ -17,6 +17,7 @@ import tempfile
 import els_calc as calc
 import els_draw as draw
 import els_markup
+import els_scenario as scen
 
 NOTES = [
     "All levels are in metres above Hong Kong Principal Datum (mPD) and grid coordinates are HK1980 Grid. Sizes are in millimetres unless noted.",
@@ -111,8 +112,9 @@ def schedules(site, o):
                       [[f"T{r['layer']}", f"{r['level']:+.2f}", fmt(r["T"], 0), fmt(r["spacing"]), str(r["F"]), fmt(r["free"]), fmt(r["fixed"]), f"Retractable or GFRP, {site.p['tieback_angle']:g} deg / {r['waling']}"] for r in w["supports"]]))
         S.append(("checks", "SCHEDULE OF STABILITY CHECKS", [90, 40, 40, 60],
                   [["Check", "Result", "Minimum", "Reference"],
-                   ["Toe stability, moments about " + ("the lowest support" if w["struts"] else "the toe"), "1.50 by design" if w["governed_by"] != "rock socket" else "Design the socket", "1.50", "APP-57 para 7"],
-                   ["Piping", "No upward flow" if w["piping"] and w["piping"] > 50 else fmt(w["piping"], 2), "1.50", "GEO 1/2023 Fig 7.10"],
+                   ["Toe stability, moments about " + ("the lowest support" if w["struts"] else "the toe"), fmt(w["fos_toe"], 2) if not w["socket"] else "Design the socket", "1.50", "APP-57 para 7"],
+                   ["Overall stability below the toe", "Toe in rock" if w["fos_overall"] is None else fmt(w["fos_overall"], 2), fmt(w["target_overall"], 2), "GEO 1/2023, 7.2"],
+                   ["Piping", "No upward flow" if w["piping"] and w["piping"] > 50 else "Cut off in rock" if w["socket"] else fmt(w["piping"], 2), "1.50", "GEO 1/2023 Fig 7.10"],
                    ["Base heave (clay only)", "Not applicable" if w["heave"] is None else fmt(w["heave"], 2), "1.50", "GEO 1/2023 Fig 7.7"]]))
     return S
 
@@ -330,7 +332,7 @@ def build(site, out):
         rows = [["Mark", "Instrument", "Reading", "Number"]] + count
         y = sh.table(x, 572, [25, 95, 85, 35], rows, 2.4, title="SCHEDULE OF INSTRUMENTS", key="instr") - 10
         allsched.append((o["key"], "SCHEDULE OF INSTRUMENTS", rows))
-        y = sh.table(x, y, [70, 34, 34, 34, 34, 34], TRIG, 2.3, title="TRIGGER LEVELS (PNAP APP-137, NOVEMBER 2024, PROVISIONAL)", key="trigger") - 10
+        y = sh.table(x, y, [70, 34, 34, 34, 34, 34], TRIG + [scen.trigger_row(site.H)], 2.3, title="TRIGGER LEVELS (PNAP APP-137, NOVEMBER 2024, PROVISIONAL; LAST ROW ONLY IF AGREED)", key="trigger") - 10
         low = site.d.get("groundwater_low")
         gw = [["Groundwater", "Trigger (mPD)", "Basis"], ["Upper trigger", f"{site.gwl - .5:+.2f}", "0.5 m below the ULS design level"]]
         gw.append(["Lower trigger", f"{low + .5:+.2f}" if low is not None else "To be set", "0.5 m above the lowest allowable level, taken as the lowest observed" if low is not None else "Lowest observed level not given"])
@@ -341,6 +343,16 @@ def build(site, out):
                                 "Send initial readings to BD before works start and later readings every two weeks (BD general requirements SE-SC2).",
                                 "Treat a 5 mm change between two daily readings, or any sign of distress, as Action Level 3.",
                                 "Set tighter limits for sensitive buildings, railway, tunnels and gas or water mains with their owners."], 2.4)
+        sheets.append(sh)
+        # design scenarios
+        sh = draw.Sheet(doc, meta, no(4 + math.ceil(len(sq) / per)), f"OPTION {o['key']}: DESIGN SCENARIOS TO GEO PUBLICATION NO. 1/2023")
+        rows = scen.simple(site, o)
+        y = scen.draw_table(sh, rows, 30, 566)
+        sh.head(30, y - 12, "NOTES")
+        sh.para(30, y - 21, 420, scen.NOTES, 2.8)
+        scen.sketches(sh, rows, wall="wall" in o, strut=bool(o.get("wall") and o["wall"]["struts"]))
+        allsched.append((o["key"], "DESIGN SCENARIOS TO GEO 1/2023", rows))
+        o["scenarios"] = [dict(zip(rows[0], r)) for r in rows[1:]]
         sheets.append(sh)
         if sc > 100 and max(b[2] - b[0], b[3] - b[1]) < 80:
             fnd.append((o["key"], "wall" if "wall" in o else "slope", "Minor", f"The layout is drawn at 1:{sc}. ADV-33 expects 1:100 or larger unless the works are very extensive; split the sheet for submission."))
@@ -363,7 +375,7 @@ def build(site, out):
     miss = els_markup.mark(clean, comm, marked)
     book(os.path.join(out, f"{pre}_schedules.xlsx"), r, allsched, comm)
     dump = dict(submission=sub, recommended=r["best"], comments=comm, options=[
-        {k: v for k, v in o.items() if k in ("key", "title", "status", "reason", "outside", "volume", "steel", "consents", "settle", "wall", "slope", "h1", "run", "reach")} for o in r["options"]])
+        {k: v for k, v in o.items() if k in ("key", "title", "status", "reason", "outside", "volume", "steel", "consents", "settle", "wall", "slope", "h1", "run", "reach", "scenarios")} for o in r["options"]])
     with open(os.path.join(out, "results.json"), "w") as f:
         json.dump(dump, f, indent=1, default=float)
     return r, files, clean, marked, comm, miss

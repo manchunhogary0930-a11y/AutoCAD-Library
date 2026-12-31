@@ -17,6 +17,7 @@ Input: as for els_site.py, with
                the wall type up to the next point. Other walls are placed "wall_offset" outside the excavation.
   soil_cases   [{"name", "strata"}, ...]; the first is the design case, the others show how far the toe would move
   groundwater_level, backfill_level, berm_level, strut_level (mPD), utilities, sections [{"name", "line"}];
+  groundwater_level is the design level for ULS; groundwater_high and groundwater_low are the observed levels (optional);
   "notes" replaces the sentence on assumed data, "wall_notes" are extra stage 1 steps where there is a wall
 """
 import json
@@ -33,10 +34,11 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 import els_calc as calc
+import els_scenario as scen
 import els_draw as draw
 import els_site as es
 
-EXTRA = "wall_line soil_cases groundwater_level backfill_level berm_level strut_level utilities sections notes wall_notes brace_level".split()
+EXTRA = "wall_line soil_cases groundwater_level backfill_level berm_level strut_level utilities sections notes wall_notes brace_level groundwater_high groundwater_low".split()
 PAR = dict(wall_offset=1.0, main_strut_spacing=5.9, waling_span=2.5, strut_length=6.0, toe_step=0.5, end_overlap=1.2, wing_max_height=4.5)
 SQ = lambda a: [[-a, -a], [a, -a], [a, a], [-a, a]]
 
@@ -64,7 +66,7 @@ class Plan(es.SitePlan):
         self.fos = {}
         for fl in {c["fl"] for c in self.caps}:
             s = _calc_site(self, d["soil_cases"][0], fl, 0, 0)
-            s.gwl = min(d["groundwater_level"], self.egl)
+            s.gwl = _gwl(self, fl)
             s.p.update(max_cut_angle=self.a, consequence_category=self.p["consequence_category"])
             self.fos[fl] = calc.cut_angle(s, self.egl - fl, fl)
         for c in self.caps: c.update(a=self.fos[c["fl"]]["angle"], tan=math.tan(math.radians(self.fos[c["fl"]]["angle"])))
@@ -160,6 +162,13 @@ def _passive_drop(site, o, w, s, zf, L):
     return float(min((zf - np.maximum(zf - z, 0) * (1 - x / L)).min(), zf))
 
 
+def _gwl(site, fel):
+    """Design water level for ULS. The input is the design level; where it lies below the dig, a third of the excavated
+    depth is used instead (GEO 1/2023, 6.5.1)."""
+    g = site.d["groundwater_level"]
+    return min(g if g >= fel else max(g, fel + (site.egl - fel) / 3), site.egl)
+
+
 def _calc_site(site, case, fel, layers, over, brace=False):
     d = site.d
     z1, zb = (site.brace, site.brace - .5) if brace else (d.get("strut_level", site.egl - 1), d.get("berm_level", 0))
@@ -184,8 +193,8 @@ def _design(site, o, w, r):
                 eff = min(_passive_drop(site, o, w, s, level, d * kp) for s in ss) if not berm else level if brace else min(
                     _berm_drop(site, o, w, s, d * kp) for s in ss)
                 cs = _calc_site(site, case, round(eff, 2), stage_layers, over, brace)
-                cs.gwl = min(site.d["groundwater_level"], site.egl)
-                wd = calc.wall_design(cs, cs.cap, cs.egl, cs.q)
+                cs.gwl = _gwl(site, cs.fl)
+                wd = calc.wall_design(cs, cs.cap, cs.egl, cs.q, full=False)
                 new = level - wd["toe"]
                 if abs(new - d) < .1: break
                 d = new
@@ -403,6 +412,7 @@ def make(site):
         if key == "D": brace_struts(site, o)
         size_struts(o)
         o.cuts = cut_levels(site, o)
+        scen.stage(site, o)
         _measure(site, o)
         opts.append(o)
     return opts
@@ -446,7 +456,7 @@ def _measure(site, o):
     o.length = sum(r["length"] for r in runs)
     o.steel = sum(r["length"] * (site.egl - r["toe"]) * next(s[1] for s in calc.SHEET if s[0] == r["section"]) / 1000 for r in runs)
     b = {l["borrow"] for l in o.land}
-    o.status = "Not feasible" if "no" in b else "Needs further design" if o.clash or any(r["over"] or r["util"] > 1 for r in runs) or any(t["section"] == "ABOVE LIST" for t in o.struts) else "Subject to consent" if b - {"agreed"} else "Feasible"
+    o.status = "Not feasible" if "no" in b else "Needs further design" if o.clash or any(r["over"] or r["util"] > 1 for r in runs) or any(t["section"] == "ABOVE LIST" for t in o.struts) or o.unmet else "Subject to consent" if b - {"agreed"} else "Feasible"
 
 
 def _members(st):
@@ -682,7 +692,7 @@ def slopes(site):
         row = [fl, site.fos[fl]["angle"]]
         for case in site.d["soil_cases"]:
             s = _calc_site(site, case, fl, 0, 0)
-            s.gwl = min(site.d["groundwater_level"], site.egl)
+            s.gwl = _gwl(site, fl)
             row.append(round(calc.bishop(s, row[1], site.egl - fl, fl), 2))
         out.append(row + [site.fos[fl]["fos_at_limit"]])
     return out

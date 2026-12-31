@@ -12,7 +12,7 @@ Reads one site description and draws at least three excavation and lateral suppo
 ## Run
 
 ```
-pip install ezdxf shapely numpy pymupdf openpyxl
+pip install ezdxf shapely numpy pymupdf openpyxl contourpy
 python3 els.py sample_site.json out          # add --dwg if ODAFileConverter or LibreDWG dxf2dwg is installed
 python3 els_site.py sample_multi.json out2     # a site with many pile caps
 python3 els_stage.py sample_stage.json out3    # toe levels, F.E.L. profile, sections and backfilling stages
@@ -62,12 +62,31 @@ The slope angle is worked out for each floor level: 30 degrees at most, flattene
 
 `sample_stage.json` shows the input.
 
+## Design scenarios: GEO Publication No. 1/2023
+
+`els_scenario.py` lists the scenarios of the publication for each option, on the last sheet of the option, in the workbook and in the results file. Each row gives the clause, the case checked, the factor needed and found, and a status: Met, NOT MET, To do, Info or n/a.
+
+| Ref | Scenario | Clause | What is done |
+|---|---|---|---|
+| G1 to G4 | Groundwater: ULS, high SLS, low SLS, triggers | 6.5, 9.2.2.7 | Highest observed level plus the rise, or a third of the excavated depth above formation if the water is below it |
+| U1, U1a | Overall stability below the toe, and of the cut | 6.2.1, 7.2 | Simplified Bishop circles, target by consequence category |
+| U2a to U2c | Overturning or toe instability, and the first dig over a berm | 7.3, 4.4.2 | FoS 1.5 on passive resistance, 20% extra depth for a cantilever |
+| U3 | Toe stability, short term in clay | 2.2.1, 6.4.1 | FoS 2.0 on `su` layers, 1.5 kept on drained layers (our reading of Table 6.1 for mixed ground) |
+| U4 | Toe stability with 1 m more water | 6.5.1 | Sensitivity only |
+| U5 | Base heave | 7.4 | Bjerrum and Eide for H/B above 1, Terzaghi otherwise |
+| U6, U7 | Piping and uplift | 7.5 | Fig 7.10 and Fig 7.11, FoS 1.5. Uplift uses the water pressure before dewatering |
+| U8 to U10 | Wall, struts, walings, tie-back vertical load | 7.6, 7.3.5, 4.4.1 | Single support +25%; more strut layers take the larger of staged loads and apparent pressure (Fig 7.20) |
+| S1 to S5 | Deflection, settlement, drawdown, wall installation, support removal | 8 | Usual settlement range only; the rest is marked To do |
+
+A scenario that is not met sets the option to "Needs further design". A layer is treated as low permeability if it has `su` or `"impermeable": true`. `"pressure_relief": true` in `parameters` records that relief wells are planned below such a layer.
+`els_stage.py` also takes `groundwater_high` and `groundwater_low`, the observed levels. `els_site.py` prints the lowest factors for each wall type instead of the full table.
+
 ## Limits
 
 Preliminary sizing only, by the Global Factor Method: limit equilibrium for walls and simplified Bishop circles for cuts.
 
 - One ground level and one ground profile for the whole site, and one rectangular strut layout.
-- Drained strengths. Clay with `su` gets a base heave check, but no short-term wall or slope check.
+- Clay with `su` gets short-term wall checks, but no short-term check of open cuts.
 - No strut-removal stage forces, wall deflection, drawdown settlement or tie-back group effect.
 - Submission needs a staged analysis in a program accepted by the Building Authority. The RSE and RGE check and sign.
 
