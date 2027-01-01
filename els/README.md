@@ -7,13 +7,18 @@ Reads one site description and draws at least three excavation and lateral suppo
 | A. Pile wall next to the pile cap | The open cut would leave the site boundary. Always drawn, as the no-borrowing scheme. |
 | B. Open cut, 30 degrees at most | Uses adjoining land if it can be borrowed. Flattened below 30 degrees until the slope factor of safety is met. |
 | C. Hybrid | Upper cut inside the site with a shorter wall below. Becomes a tied-back wall if there is no room for a cut. |
-| D. Tied-back wall | Extra option with `"include_tieback": true`. |
+| D. Wall-to-wall struts | `els_stage.py` only, see below. |
+| E. Tied-back wall | Added when the ground differs by `level_difference` (1.0 m) or more between the sides, or with `"include_tieback": true`. Each side is designed for its own ground level. |
+| F. Inclined (raking) struts | The middle is dug first and a soil berm at 30 degrees at most stays against the wall. Part of the pile cap is cast, then struts run down from the waling to it. Switch off with `"include_raking": false`. |
+
+Every wall option also gets a study sheet that compares the wall types and the strut levels.
 
 ## Run
 
 ```
 pip install ezdxf shapely numpy pymupdf openpyxl contourpy
 python3 els.py sample_site.json out          # add --dwg if ODAFileConverter or LibreDWG dxf2dwg is installed
+python3 els.py sample_levels.json outL     # uneven ground: adds the tied-back option
 python3 els_site.py sample_multi.json out2     # a site with many pile caps
 python3 els_stage.py sample_stage.json out3    # toe levels, F.E.L. profile, sections and backfilling stages
 python3 els_markup.py any.pdf comments.json marked.pdf
@@ -28,9 +33,28 @@ Output: one DXF per option on A1 sheets, `ELS_drawings.pdf`, `ELS_review_markup.
 `sample_site.json` is a complete, fictitious example. Coordinates are in metres, levels in mPD, strata are listed top down.
 
 - Required: `site_boundary`, `pile_caps`, `ground_level`, `formation_level`, `groundwater_high`, `strata` (`name`, `top`, `gamma`, `phi`; optional `c`, `su`, `N`, `Ka`, `Kp`, `max_slope`, `obstructions`).
-- Optional: `cap_thickness`, `surcharge`, `rockhead_level`, `groundwater_low`, `boreholes`, `neighbours`, `utilities`, `adjoining_land` (`tenure`: road, government or private; `borrow`: agreed, possible, unknown or no), and `parameters` to change any value in `DEFAULTS` in `els_calc.py`.
+- Optional: `cap_thickness`, `surcharge`, `rockhead_level`, `groundwater_low`, `boreholes`, `neighbours`, `utilities`, `adjoining_land` (`tenure`: road, government or private; `borrow`: agreed, possible, unknown or no), `ground_points` (`[x, y, level]` spot levels for uneven ground), and `parameters` to change any value in `DEFAULTS` in `els_calc.py`.
 
 Names that are not recognised stop the run.
+
+### Wall types, strut levels and inclined struts
+
+These are in `els.py` only.
+
+| `wall_type` | Sections compared |
+|---|---|
+| `planking` | Channel planking, PFC 150x90 to 300x100 |
+| `sheet` | Sheet piles FSP II, III, IV, VL and VIL |
+| `soldier` | UC or UB soldier piles with lagging |
+| `pipe` | Pipe piles, CHS 219 to 813 mm diameter |
+| `bored` | Bored piles, 600 to 1500 mm diameter, 1 to 3% steel |
+| `diaphragm` | Diaphragm wall, 800 to 1500 mm thick |
+
+Without `wall_type` the script starts from sheet piles and moves to pipe and then bored piles when the moment or the rock asks for it. `min_sheet` sets the smallest sheet pile. Each type is marked Suitable, With conditions or Not suitable, with the reason, from the usual ranges in clause 3.2 of GEO Publication No. 1/2023. All types are compared at the same toe level and moment, so a stiffer wall needs its own staged analysis.
+
+The strut level study compares no strut, one layer high, in the middle and just above the cap, two layers and three layers, where there is height for them. `strut_levels`, for example `[3.0]`, draws the chosen arrangement.
+
+For option F the script tries several waling levels and berm widths. It checks the wall during the first dig over the berm, the slope of the berm, the strut and corner strut forces, the thrust along the waling, the load on the part-built cap, and the upward force on the wall. Settings: `berm_width`, `berm_clear`, `min_core` (smallest width of the first cap, 3 m), `max_rake` (45 degrees) and `hold_fos` (1.5 against uplift). These values and `level_difference` are engineering judgement, not code values.
 
 ### Many pile caps on one site: `els_site.py`
 
@@ -85,7 +109,9 @@ A scenario that is not met sets the option to "Needs further design". A layer is
 
 Preliminary sizing only, by the Global Factor Method: limit equilibrium for walls and simplified Bishop circles for cuts.
 
-- One ground level and one ground profile for the whole site, and one rectangular strut layout.
+- One ground profile for the whole site and one rectangular strut layout. Ground levels differ by side only through `ground_points`, and the soil layers stay level.
+- Concrete walls assume C35, 500 MPa bars, 75 mm cover and half of the uncracked stiffness. Their shear, crack width and joints are not checked.
+- Option F treats the berm as a raised formation level for the passive pressure. The part-built cap and its piles are not designed.
 - Clay with `su` gets short-term wall checks, but no short-term check of open cuts.
 - No strut-removal stage forces, wall deflection, drawdown settlement or tie-back group effect.
 - Submission needs a staged analysis in a program accepted by the Building Authority. The RSE and RGE check and sign.

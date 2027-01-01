@@ -68,6 +68,14 @@ def sequence(site, o):
     pre = f"Cut the top {o['h1']:.1f} m back to {o['slope']['angle']} degrees inside the site, then install the wall" if o["type"] == "hybrid" else "Install the wall"
     out.append(("STAGE 0", f"Install monitoring and take initial readings. {pre} to toe level {w['toe']:+.1f} mPD"
                 + (" with grout curtain behind it" if w["curtain"] else "") + (". Carry out a pumping test if needed." if site.gwl > site.fl else "."), dict(dig=w["top"] - .01, struts=0, n=1)))
+    if o["type"] == "raking":
+        k = o["rk"]
+        return [out[0],
+                ("STAGE 1", f"Dewater inside the wall. Dig the middle to {site.fl:+.2f} mPD. Leave a berm against the wall: top at {k['berm_crest']:+.2f} mPD and {k['berm_width']:.1f} m wide, face at {k['berm_angle']} degrees (30 at most). Keep plant and stockpiles off it.", dict(dig=site.fl, struts=0, berm=True)),
+                ("STAGE 2", f"Cast the first stage pile cap ({k['core']:.0f} m2) inside the toe of the berm. Wait for the specified strength.", dict(dig=site.fl, struts=0, berm=True, core=True)),
+                ("STAGE 3", f"Fix the waling, its shear stops, the corner struts CS and the raking struts RS at {k['level']:+.2f} mPD, bearing on the cast cap at {k['base']:+.2f} mPD.", dict(dig=site.fl, struts=1, berm=True, core=True)),
+                ("STAGE 4", "Dig the berm out in short alternate bays, each only after its struts are working.", dict(dig=site.fl, struts=1, core=True)),
+                ("STAGE 5", "Cast the rest of the pile cap, with box-outs round the struts where needed. Backfill and compact against the wall to below the waling, release the struts in a controlled order, then complete the backfill.", dict(dig=site.fl, struts=1, cap=True))]
     word = "tie-back" if w["tied"] else "strut"
     for i, s in enumerate(w["stages"]):
         last = i == len(w["stages"]) - 1
@@ -102,14 +110,26 @@ def schedules(site, o):
         S.append(("wall", "SCHEDULE OF PILE WALL", [52, 26, 26, 26, 30, 36, 34],
                   [["Section", "Top (mPD)", "Toe (mPD)", "Retained (m)", "Embedment (m)", "Moment (kNm/m)", "Utilisation"],
                    [w["section"]["name"], f"{w['top']:+.2f}", f"{w['toe']:+.1f}", fmt(w["H"], 2), f"{w['embed']:.1f} ({w['governed_by']})", fmt(w["M"], 0), fmt(w["util"], 2)]]))
-        if w["supports"] and not w["tied"]:
+        if o["type"] == "raking":
+            k, r = o["rk"], w["supports"][0]
+            S.append(("berm", "SCHEDULE OF BERM AND FIRST STAGE CAP", [34, 34, 34, 44, 34, 50], [["Berm top (mPD)", "Top width (m)", "Face angle", "Extent from wall (m)", "FoS of berm", "First stage cap (m2, width m)"],
+                      [f"{k['berm_crest']:+.2f}", fmt(k["berm_width"]), f"{k['berm_angle']} deg (max. {site.p['max_cut_angle']:g})", fmt(k["berm_run"]), f"{k['berm_fos']:.2f}", f"{k['core']:.0f}, {k['core_width']:.1f}"]]))
+            S.append(("strut", f"RAKING STRUTS RS: WALING {k['level']:+.2f}, BASE {k['base']:+.2f} mPD, {k['T']:.0f} kN/m", [16, 18, 24, 26, 26, 36, 34, 50], [["Side", "No.", "Angle (deg)", "Length (m)", "Spacing (m)", "Factored force (kN)", "Upward force (kN)", "Section"]] +
+                      [[str(x["side"]), str(x["n"]), fmt(x["beta"]), fmt(x["len"]), fmt(x["spacing"], 2), str(x["N"]), str(x["V"]), x["sec"]] for x in k["sides"]]))
+            big = max(k["corners"], key=lambda c: c["N"])
+            S.append(("corner", "CORNER STRUTS CS, WALING AND HOLDING DOWN", [90, 140], [["Item", "Value"], ["Corner struts", f"{k['corner']} no., up to {big['N']} kN factored, {max(c['L'] for c in k['corners']):.1f} m long, {max(k['corners'], key=lambda c: c['kg'])['sec']}"], ["Waling", f"{r['waling']}, bending {r['waling_M']} kNm; thrust {k['thrust']} kN at one corner to be added"],
+                      ["Upward force on the wall", f"{k['V']} kN/m; held by weight {k['weight']} + friction {k['friction']} kN/m, FoS {k['hold']:.2f}"]]))
+        elif w["supports"] and not w["tied"]:
             S.append(("strut", "SCHEDULE OF STRUTS AND WALINGS", [14, 26, 28, 24, 36, 50, 52],
                       [["Layer", "Level (mPD)", "Load (kN/m)", "Spacing (m)", "Factored strut load (kN)", "Strut / diagonal", "Waling"]] +
                       [[f"S{r['layer']}", f"{r['level']:+.2f}", fmt(r["T"], 0), fmt(r["spacing"]), f"{r['N']} ({r['Nd']} diag.)", r["main"] + (" / " + r["diag"] if r["diag"] != r["main"] else ""), r["waling"]] for r in w["supports"]]))
         elif w["supports"]:
             S.append(("strut", "SCHEDULE OF TIE-BACKS", [14, 26, 28, 24, 30, 26, 26, 56],
                       [["Layer", "Level (mPD)", "Load (kN/m)", "Spacing (m)", "Working load (kN)", "Free (m)", "Bond (m)", "Type / waling"]] +
-                      [[f"T{r['layer']}", f"{r['level']:+.2f}", fmt(r["T"], 0), fmt(r["spacing"]), str(r["F"]), fmt(r["free"]), fmt(r["fixed"]), f"Retractable or GFRP, {site.p['tieback_angle']:g} deg / {r['waling']}"] for r in w["supports"]]))
+                      [[(f"{q['side']}/" if site.diff >= site.p["level_difference"] else "") + f"T{r['layer']}", f"{r['level']:+.2f}", fmt(r["T"], 0), fmt(r["spacing"]), str(r["F"]), fmt(r["free"]), fmt(r["fixed"]), f"Retractable or GFRP, {site.p['tieback_angle']:g} deg / {r['waling']}"] for q in (o["side_walls"] if site.diff >= site.p["level_difference"] else [dict(side=0, wall=w)]) if q for r in q["wall"]["supports"]]))
+            if site.diff >= site.p["level_difference"]:
+                S.append(("sidewall", "WALL ON EACH SIDE FOR ITS OWN GROUND LEVEL", [20, 36, 34, 34, 60, 46], [["Side", "Ground (mPD)", "Retained (m)", "Toe (mPD)", "Section", "Supports"]] +
+                          [[str(q["side"]), f"{q['level']:+.2f}", fmt(q["wall"]["H"], 2), f"{q['wall']['toe']:+.1f}", q["wall"]["section"]["name"], f"{len(q['wall']['struts'])} tie-back layer(s)" if q["wall"]["struts"] else "Cantilever"] for q in o["side_walls"] if q]))
         S.append(("checks", "SCHEDULE OF STABILITY CHECKS", [90, 40, 40, 60],
                   [["Check", "Result", "Minimum", "Reference"],
                    ["Toe stability, moments about " + ("the lowest support" if w["struts"] else "the toe"), fmt(w["fos_toe"], 2) if not w["socket"] else "Design the socket", "1.50", "APP-57 para 7"],
@@ -117,6 +137,43 @@ def schedules(site, o):
                    ["Piping", "No upward flow" if w["piping"] and w["piping"] > 50 else "Cut off in rock" if w["socket"] else fmt(w["piping"], 2), "1.50", "GEO 1/2023 Fig 7.10"],
                    ["Base heave (clay only)", "Not applicable" if w["heave"] is None else fmt(w["heave"], 2), "1.50", "GEO 1/2023 Fig 7.7"]]))
     return S
+
+
+def study_sheet(site, o, sh):
+    """Alternatives for the wall of one option: wall types, section sizes, strut levels. Returns the tables for the workbook."""
+    w, out = o["wall"], []
+    def put(x, y, cols, title, rows, h=2.5, key=None):
+        out.append((o["key"], title, rows))
+        return sh.table(x, y, cols, rows, h, title=title, key=key) - 10
+    mark = lambda r: "Drawn" + (", preferred" if r["best"] else "") if r["drawn"] else "Preferred" if r["best"] else ""
+    y = put(30, 566, [52, 86, 24, 26, 26, 34, 34, 34, 38, 200, 46], "WALL TYPES (GEO 1/2023, 3.2): SMALLEST SECTION OF EACH THAT CARRIES THE MOMENT",
+            [["Wall type", "Section", "Used", "Steel (kg/m2)", "Concrete (m3/m2)", "EI (MNm2/m)", "System stiffness", "Thickness (m)", "Suitability", "Reason or condition", "Choice"]] +
+            [[q["name"], q["section"], fmt(q["util"], 2), fmt(q["kgm2"], 0), fmt(q["conc"], 2) if q["conc"] else "-", fmt(q["EI"] / 1000, 1), fmt(q["stiff"], 0), fmt(q["depth"], 2), q["verdict"], q["why"], mark(q)] for q in o["wall_study"]], key="types")
+    if o.get("strut_study"):
+        L = lambda v, f="{}": " / ".join(f.format(x) for x in v) or "-"
+        y = put(30, y, [64, 50, 50, 60, 34, 26, 48, 30, 30, 130, 46], f"STRUT LEVEL OPTIONS (TOP OF CAP {site.fl + site.cap_t:+.2f} mPD)",
+                [["Arrangement", "Levels (mPD)", "Load (kN/m)", "Strut section", "Moment (kNm/m)", "Toe (mPD)", "Wall section", "First dig (m)", "Steel (t)", "Result", "Choice"]] +
+                [[q["name"], L(q["levels"], "{:+.2f}"), L(q["T"], "{:.0f}"), L(q["struts"]), fmt(q["M"], 0), f"{q['toe']:+.1f}", q["section"], fmt(q["first"]), fmt(q["steel"], 0), q["why"], mark(q)] if "M" in q else
+                 [q["name"], L(q["levels"], "{:+.2f}"), "-", "-", "-", "-", "-", "-", "-", q["why"], mark(q)] for q in o["strut_study"]], key="levels")
+    elif o["type"] == "raking": y = sh.para(30, y, 560, ["Strut level: the waling level and berm width drawn are the pair, out of those tried at 1.0 to 3.0 m below ground, with the lowest wall moment that still leaves enough pile cap to cast first."], 2.6, False) - 6
+    x = 30
+    for kind, title in (("planking", "CHANNEL PLANKING"), ("sheet", "SHEET PILES"), ("soldier", "SOLDIER PILES"), ("pipe", "PIPE PILES")):
+        rows = [["Section", "kg/m2", "Capacity", "Used", ""]] + [[q["name"], fmt(q["kgm2"], 0), str(q["Mcap"]), fmt(q["util"], 2), "OK" if q["util"] <= 1.005 else "No"] for q in calc.walls.sizes(site, w, kind)]
+        put(x, y, [58, 20, 24, 20, 16], title + f", FACTORED MOMENT {1.4 * w['M']:.0f} kNm/m", rows, 2.3)
+        x += 148
+    x, y = 30, y - 92
+    for kind, title in (("bored", "BORED PILES"), ("diaphragm", "DIAPHRAGM WALL")):
+        rows = [["Section", "Bars kg/m2", "Capacity", "Used", ""]] + [[q["name"], fmt(q["kgm2"], 0), str(q["Mcap"]), fmt(q["util"], 2), "OK" if q["util"] <= 1.005 else "No"] for q in calc.walls.sizes(site, w, kind)]
+        half = rows[1:10], rows[10:]
+        for i, part in enumerate(h for h in half if h):
+            put(x, y, [70, 24, 24, 20, 16], title + (", CONTINUED" if i else ""), [rows[0]] + part, 2.3)
+            x += 164
+    sh.head(30, 84, "NOTES")
+    sh.para(30, 75, 580, ["Every wall type is compared at the same toe level and moment. The moment of a stiffer wall can be higher; the staged analysis must use its real stiffness.",
+                          "Capacity is in kNm per metre of wall. Type U sheet piles are reduced to 80% for slip at the interlocks. Channels bend about their weak axis. Concrete walls assume C35, 500 MPa bars, 75 mm cover and half of the uncracked stiffness.",
+                          "System stiffness is EI over unit weight of water times the average unsupported height to the fourth power: higher means less wall movement.",
+                          "'Preferred' is the first type within its usual range, and the lightest strut arrangement that meets the checks. Cost, programme, noise, plant access and movement limits are for the RSE, RGE and contractor."], 2.5)
+    return out
 
 
 def findings(site, sub, r):
@@ -137,11 +194,12 @@ def findings(site, sub, r):
         k = o["key"]
         for s, t in o["notes"]:
             low = t.lower()
-            a = ("strut" if any(x in low for x in ("strut", "waling", "tie-back", "king post")) else "checks" if "fos is" in low else "land" if "land" in low or "borrow" in low
+            a = ("strut" if any(x in low for x in ("strut", "waling", "tie-back", "king post", "waling")) else "checks" if "fos is" in low else "land" if "land" in low or "borrow" in low
                  else "slope" if o["type"] == "cut" else "wall")
             add(k, a, s, t)
         for t in o["consents"]: add(k, "land", "Major", t)
         if o.get("wall"): add(k, "wall", "Query", "Preliminary section from hinge-at-strut hand analysis. Replace with a staged soil-structure analysis in a BA-accepted program, including strut removal, before submission.")
+        if "wall" in o: add(k, "wall", "Query", "Wall type, section and strut level alternatives are compared on the study sheet. Concrete walls there assume C35 concrete, 500 MPa bars and 75 mm cover.")
         if o["type"] == "hybrid": add(k, "slope", "Query", "Soil above the wall head is taken as a full surcharge on the wall. Check overall stability of the cut and wall together.")
     return F
 
@@ -218,12 +276,15 @@ def build(site, out):
     sh.para(x, y - 14, 455, ["Draw the open cut at the stable angle (30 degrees at most) around the pile cap and compare it with the site boundary on every side.",
                              "Where it crosses the boundary, place a pile wall next to the pile cap (Option A).",
                              "Where the land outside may be borrowed, also offer the open cut outside the boundary at 30 degrees at most (Option B), listing each owner's consent.",
-                             "Add a third scheme: an upper cut inside the site over a shorter wall if at least 1 m can be cut back, otherwise a tied-back wall (Option C)."], 2.6)
+                             "Add a third scheme: an upper cut inside the site over a shorter wall if at least 1 m can be cut back, otherwise a tied-back wall (Option C).",
+                             f"Where the ground differs by {site.p['level_difference']:g} m or more between the sides, add a tied-back wall with each side for its own level (Option E).",
+                             "Where struts are needed, add inclined struts to a part-built pile cap inside a berm of 30 degrees at most (Option F)."], 2.6)
     finish(doc, [sh], f"{pre}-000_General")
 
     # ---- option sheets
     allsched = []
-    for n, o in enumerate(r["options"], 1):
+    drawn = [o for o in r["options"] if o["type"] != "raking_no"]
+    for n, o in enumerate(drawn, 1):
         doc = draw.new_doc()
         no = lambda i: f"{pre}-{n}{i:02d}"
         sheets = []
@@ -251,7 +312,7 @@ def build(site, out):
                      [[s["name"], fmt(s["distance"]), str(s["settlement"])] for s in o["settle"]], 2.2, title="SETTLEMENT SCREENING (0.3% OF DEPTH AT THE EDGE, ZERO AT 2 x DEPTH)", key="settle") - 9 if o["settle"] else y
         leg = [("ELS-BOUNDARY", "Site boundary"), ("ELS-CAP", "Pile cap"), ("ELS-UTILITY", "Existing utility"), ("ELS-NEIGHBOUR", "Existing building")]
         if "wall" in o: leg += [("ELS-WALL", "Proposed pile wall")] + ([("ELS-TIEBACK", "Tie-back and its extent")] if o["wall"]["tied"] else [("ELS-STRUT", "Strut / waling")])
-        if o["type"] != "tied" and "slope" in o: leg += [("ELS-CUT", "Temporary cut")]
+        if o["type"] != "tied" and "slope" in o: leg += [("ELS-CUT", "Soil berm" if o["type"] == "raking" else "Temporary cut")]
         if o["type"] == "cut": leg += [("ELS-OUTSIDE", "Land outside the boundary")]
         sh.head(x, y, "LEGEND")
         for i, (l, t) in enumerate(leg):
@@ -268,7 +329,8 @@ def build(site, out):
             c, ax = draw.section_axes(site)
             rr, bd = draw._cross(o["ring"], c, ax[nm]), draw._cross(site.boundary, c, ax[nm])
             ext = max(6, (o["reach"] + 1) if o["type"] == "tied" else 6)
-            probe[nm] = (min(rr[0] - (ext if o["type"] == "tied" else 0), bd[0]) - 6, max(rr[1] + (ext if o["type"] == "tied" else 0), bd[1]) + 6)
+            more = 10 if o["type"] == "raking" else 6
+            probe[nm] = (min(rr[0] - (ext if o["type"] == "tied" else 0), bd[0]) - more, max(rr[1] + (ext if o["type"] == "tied" else 0), bd[1]) + more)
         ht = site.egl + 7 - ((o["wall"]["toe"] if "wall" in o else site.fl - 4) - 3)
         ss = draw.fit(max(p[1] - p[0] for p in probe.values()), ht, 690, 255)
         M2 = draw.Model(doc, ss)
@@ -290,7 +352,8 @@ def build(site, out):
             sh = draw.Sheet(doc, meta, no(3 + q // per), f"OPTION {o['key']}: CONSTRUCTION SEQUENCE, SECTION A-A")
             c, ax = draw.section_axes(site)
             rr = draw._cross(o["ring"], c, ax["A"])
-            span = (max(probe["A"][0], rr[0] - 5), min(probe["A"][1], rr[1] + 5)) if o["type"] != "tied" else probe["A"]
+            pad = 9 if o["type"] == "raking" else 5
+            span = (max(probe["A"][0], rr[0] - pad), min(probe["A"][1], rr[1] + pad)) if o["type"] != "tied" else probe["A"]
             st = draw.fit(span[1] - span[0], ht, 225, 225)
             M3 = draw.Model(doc, st)
             for i, (t, txt, stg) in enumerate(part):
@@ -323,6 +386,7 @@ def build(site, out):
         hw, hh = vw * sm / 2000, vh * sm / 2000
         draw.base_plan(Mm, s2, (cx - hw, cy - hh, cx + hw, cy + hh))
         Mm.shape(mv(o["ring"]), "ELS-WALL" if o["type"] in ("wall", "tied") else "ELS-CUT")
+        if o["type"] == "raking": Mm.shape(mv(o["ring"]), "ELS-WALL")
         if o["type"] == "hybrid": Mm.shape(mv(o["line"]), "ELS-WALL")
         draw.draw_monitor(Mm, [(a, n_, x_ + off, y_) for a, n_, x_, y_ in pts])
         sh.view(24, 36, vw, vh, cx, cy, sm)
@@ -344,6 +408,11 @@ def build(site, out):
                                 "Treat a 5 mm change between two daily readings, or any sign of distress, as Action Level 3.",
                                 "Set tighter limits for sensitive buildings, railway, tunnels and gas or water mains with their owners."], 2.4)
         sheets.append(sh)
+        # wall type and strut level study
+        if "wall" in o:
+            sh = draw.Sheet(doc, meta, no(5 + math.ceil(len(sq) / per)), f"OPTION {o['key']}: WALL TYPE AND STRUT LEVEL STUDY")
+            allsched += study_sheet(site, o, sh)
+            study = sh
         # design scenarios
         sh = draw.Sheet(doc, meta, no(4 + math.ceil(len(sq) / per)), f"OPTION {o['key']}: DESIGN SCENARIOS TO GEO PUBLICATION NO. 1/2023")
         rows = scen.simple(site, o)
@@ -354,6 +423,7 @@ def build(site, out):
         allsched.append((o["key"], "DESIGN SCENARIOS TO GEO 1/2023", rows))
         o["scenarios"] = [dict(zip(rows[0], r)) for r in rows[1:]]
         sheets.append(sh)
+        if "wall" in o: sheets.append(study)
         if sc > 100 and max(b[2] - b[0], b[3] - b[1]) < 80:
             fnd.append((o["key"], "wall" if "wall" in o else "slope", "Minor", f"The layout is drawn at 1:{sc}. ADV-33 expects 1:100 or larger unless the works are very extensive; split the sheet for submission."))
         finish(doc, sheets, f"{pre}-{n}00_Option_{o['key']}")
@@ -364,10 +434,10 @@ def build(site, out):
     pdf.set_toc([[1, p, i + 1] for i, p in enumerate(pages)])
     clean = os.path.join(out, f"{pre}_drawings.pdf")
     pdf.save(clean, deflate=True, garbage=3)
-    keys = [o["key"] for o in r["options"]]
+    keys = [o["key"] for o in drawn]
     comm = []
     for k, a, sev, t in fnd:
-        no = f"{pre}-001" if k == "-" else f"{pre}-{keys.index(k) + 1}01"
+        no = f"{pre}-001" if k not in keys else f"{pre}-{keys.index(k) + 1}01"
         an = anchors[no]
         rect = an.get(a) or an.get("wall") or an.get("slope") or an.get("compare")
         comm.append(dict(page=pages.index(no) + 1, sheet=no, option=k, severity=sev, text=t, rect_mm=list(rect)))
@@ -375,7 +445,7 @@ def build(site, out):
     miss = els_markup.mark(clean, comm, marked)
     book(os.path.join(out, f"{pre}_schedules.xlsx"), r, allsched, comm)
     dump = dict(submission=sub, recommended=r["best"], comments=comm, options=[
-        {k: v for k, v in o.items() if k in ("key", "title", "status", "reason", "outside", "volume", "steel", "consents", "settle", "wall", "slope", "h1", "run", "reach", "scenarios")} for o in r["options"]])
+        {k: v for k, v in o.items() if k in ("key", "title", "status", "reason", "outside", "volume", "steel", "consents", "settle", "wall", "slope", "h1", "run", "reach", "scenarios", "rk", "wall_study", "strut_study")} | ({"side_walls": [None if not q else {k: v for k, v in q.items() if k != "zone"} for q in o["side_walls"]]} if o.get("side_walls") else {}) for o in r["options"]])
     with open(os.path.join(out, "results.json"), "w") as f:
         json.dump(dump, f, indent=1, default=float)
     return r, files, clean, marked, comm, miss
@@ -392,7 +462,7 @@ def book(path, r, sched, comm):
                 c.alignment = Alignment(wrap_text=True, vertical="top")
                 if i == 0:
                     c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="DDE6F0")
-        for j, w in enumerate(widths): ws.column_dimensions["ABCDEFGHIJ"[j]].width = max(w, ws.column_dimensions["ABCDEFGHIJ"[j]].width or 0)
+        for j, w in enumerate(widths): ws.column_dimensions["ABCDEFGHIJKLMN"[j]].width = max(w, ws.column_dimensions["ABCDEFGHIJKLMN"[j]].width or 0)
     ws = wb.active
     ws.title = "Options"
     put(ws, [["Option", "Scheme", "Status", "Land outside (m2)", "Excavation (m3)", "Steel (t)", "Reason", "Consents"]] +

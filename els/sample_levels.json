@@ -1,0 +1,315 @@
+{
+ "project": "SAMPLE SITE, UNEVEN GROUND (FICTITIOUS)",
+ "address": "Lot 100, Sample Street",
+ "drawing_prefix": "LVL",
+ "date": "2026-12-28",
+ "site_boundary": [
+  [
+   835100,
+   819500
+  ],
+  [
+   835134,
+   819500
+  ],
+  [
+   835134,
+   819526
+  ],
+  [
+   835100,
+   819526
+  ]
+ ],
+ "pile_caps": [
+  {
+   "name": "PC1",
+   "polygon": [
+    [
+     835109,
+     819506
+    ],
+    [
+     835127,
+     819506
+    ],
+    [
+     835127,
+     819518
+    ],
+    [
+     835109,
+     819518
+    ]
+   ]
+  }
+ ],
+ "cap_thickness": 1.5,
+ "ground_level": 5.0,
+ "formation_level": 0.5,
+ "groundwater_high": -1.0,
+ "groundwater_low": -2.0,
+ "rockhead_level": -22.0,
+ "surcharge": 20,
+ "strata": [
+  {
+   "name": "FILL",
+   "top": 5.0,
+   "gamma": 19,
+   "phi": 32,
+   "c": 0,
+   "N": 10
+  },
+  {
+   "name": "ALLUVIUM",
+   "top": 0.5,
+   "gamma": 19,
+   "phi": 33,
+   "c": 0,
+   "N": 16
+  },
+  {
+   "name": "CDG",
+   "top": -4.0,
+   "gamma": 19,
+   "phi": 35,
+   "c": 5,
+   "N": 28
+  }
+ ],
+ "boreholes": [
+  {
+   "name": "BH1",
+   "x": 835106,
+   "y": 819504,
+   "N": [
+    [
+     3.5,
+     8
+    ],
+    [
+     1.5,
+     11
+    ],
+    [
+     -0.5,
+     14
+    ],
+    [
+     -3,
+     17
+    ],
+    [
+     -6,
+     24
+    ],
+    [
+     -9,
+     28
+    ]
+   ]
+  },
+  {
+   "name": "BH2",
+   "x": 835130,
+   "y": 819520,
+   "N": [
+    [
+     3.5,
+     9
+    ],
+    [
+     1.5,
+     10
+    ],
+    [
+     -0.5,
+     16
+    ],
+    [
+     -3,
+     16
+    ],
+    [
+     -6,
+     25
+    ],
+    [
+     -9,
+     30
+    ]
+   ]
+  }
+ ],
+ "neighbours": [
+  {
+   "name": "No. 98 (6-storey)",
+   "polygon": [
+    [
+     835100,
+     819543
+    ],
+    [
+     835134,
+     819543
+    ],
+    [
+     835134,
+     819555
+    ],
+    [
+     835100,
+     819555
+    ]
+   ],
+   "foundation": "Shallow footings (to be confirmed)",
+   "foundation_level": 3.5
+  }
+ ],
+ "utilities": [
+  {
+   "name": "WATER MAIN DN150",
+   "diameter_mm": 150,
+   "level": 3.8,
+   "line": [
+    [
+     835085,
+     819496
+    ],
+    [
+     835150,
+     819496
+    ]
+   ]
+  }
+ ],
+ "adjoining_land": [
+  {
+   "name": "SAMPLE STREET",
+   "tenure": "road",
+   "borrow": "possible",
+   "polygon": [
+    [
+     835080,
+     819484
+    ],
+    [
+     835155,
+     819484
+    ],
+    [
+     835155,
+     819500
+    ],
+    [
+     835080,
+     819500
+    ]
+   ]
+  },
+  {
+   "name": "GOVERNMENT LAND (WEST)",
+   "tenure": "government",
+   "borrow": "possible",
+   "polygon": [
+    [
+     835080,
+     819500
+    ],
+    [
+     835100,
+     819500
+    ],
+    [
+     835100,
+     819540
+    ],
+    [
+     835080,
+     819540
+    ]
+   ]
+  },
+  {
+   "name": "GOVERNMENT LAND (EAST)",
+   "tenure": "government",
+   "borrow": "possible",
+   "polygon": [
+    [
+     835134,
+     819500
+    ],
+    [
+     835155,
+     819500
+    ],
+    [
+     835155,
+     819540
+    ],
+    [
+     835134,
+     819540
+    ]
+   ]
+  },
+  {
+   "name": "LANE AT REAR",
+   "tenure": "government",
+   "borrow": "possible",
+   "polygon": [
+    [
+     835100,
+     819526
+    ],
+    [
+     835134,
+     819526
+    ],
+    [
+     835134,
+     819543
+    ],
+    [
+     835100,
+     819543
+    ]
+   ]
+  }
+ ],
+ "parameters": {
+  "consequence_category": 1
+ },
+ "ground_points": [
+  [
+   835100,
+   819500,
+   5.0
+  ],
+  [
+   835117,
+   819500,
+   5.0
+  ],
+  [
+   835134,
+   819500,
+   5.0
+  ],
+  [
+   835100,
+   819526,
+   7.5
+  ],
+  [
+   835117,
+   819526,
+   7.5
+  ],
+  [
+   835134,
+   819526,
+   7.5
+  ]
+ ]
+}
