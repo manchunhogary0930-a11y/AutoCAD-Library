@@ -58,12 +58,19 @@ def simple(site, o):
     rows = [HEAD] + _water(site.gwl, site.gwl_obs, site.gwl_low, site.fl, how)
     wet = site.gwl > site.fl
     target = calc.SLOPE_FOS[int(p["consequence_category"])]
-    if "slope" in o: rows.append(["U1a", "Overall stability of the open cut", "6.2.1, 7.2", "Circles through the slope, water at G1", f"{target:.2f}", f"{o['slope']['fos']:.2f} at {o['slope']['angle']} degrees", "Met" if o["slope"]["ok"] else "NOT MET"])
+    if "slope" in o: rows.append(["U1a", "Overall stability of the " + ("berm" if o["type"] == "raking" else "open cut"), "6.2.1, 7.2", "Circles through the slope, " + ("drained inside the wall" if o["type"] == "raking" else "water at G1"), f"{target:.2f}", f"{o['slope']['fos']:.2f} at {o['slope']['angle']} degrees", "Met" if o["slope"]["ok"] else "NOT MET"])
     up, clay = calc.uplift(site, site.fl), any(s.get("su") for s in site.strata)
     if w:
         rows += _wall([("", w)], target, clay, w["tied"])
         rows.append(_struct([("", w["util"])], w))
         if w["struts"]: rows.append(_support(w["load_rule"], not any("overstressed" in n[1] or "bond length" in n[1] for n in w["notes"]), w["tied"]))
+        if o["type"] == "raking":
+            k = o["rk"]
+            rows.append(["U9a", "Thrust along the waling from corner struts", "4.4.1", "Do not rely on wall friction alone", "Positive fixing", f"{k['thrust']} kN factored at one corner; design stops and welds", "To do"])
+            rows.append(["U9b", "Strut load on the part-built pile cap", "4.4.1", "Cap and piles, balanced and with one side loaded", "Structural check", f"{max(x['N'] for x in k['sides'])} kN factored from one strut", "To do"])
+            rows.append(["U11", "Wall lifted by the raking struts", "4.4.3", "Weight and friction below the dig against the upward force", f"{site.p['hold_fos']:.2f} (proposed)", f"{k['hold']:.2f}", "Met" if k["hold"] >= site.p["hold_fos"] - .005 else "NOT MET"])
+        elif w["struts"] and not w["tied"]:
+            rows.append(["U9a", "Thrust along the waling from corner struts", "4.4.1", "Do not rely on wall friction alone", "Positive fixing", "Design stops and welds", "To do"])
         if w["tied"]:
             V = sum(s["F"] / s["spacing"] for s in w["supports"]) * math.sin(math.radians(p["tieback_angle"]))
             rows.append(["U10", "Vertical load from the tie-backs", "7.3.5", "Sum of all layers, no friction behind the wall (4.4.3)", "Bearing check", f"{V:.0f} kN/m down the wall", "To do"])

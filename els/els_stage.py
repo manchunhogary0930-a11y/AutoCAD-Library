@@ -175,7 +175,7 @@ def _calc_site(site, case, fel, layers, over, brace=False):
     return calc.Site(dict(site_boundary=SQ(60), pile_caps=[dict(name="C", polygon=SQ(3))], ground_level=site.egl, formation_level=fel,
                           groundwater_high=min(d["groundwater_level"], site.egl), surcharge=d.get("surcharge", 10), cap_thickness=0,
                           strata=[dict({k: v for k, v in l.items() if k != "depth"}, top=site.egl - l["depth"]) for l in case["strata"]],
-                          parameters=dict(strut_layers=layers, gwl_rise=0, wall_type="sheet", over_excavation=over, strut_spacing=site.q["waling_span"],
+                          parameters=dict(strut_layers=layers, min_sheet="FSP IV", gwl_rise=0, wall_type="sheet", over_excavation=over, strut_spacing=site.q["waling_span"],
                                           first_strut_depth=site.egl - z1, below_strut=z1 - zb)))
 
 

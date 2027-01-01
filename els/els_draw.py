@@ -250,7 +250,30 @@ def wall_marks(M, ring, wall):
     """Pile symbols along the wall line."""
     sec = wall["section"]
     c = list(ring.exterior.coords)
-    if wall["kind"] == "pipe":
+    if wall["kind"] == "diaphragm":                # panels of about 5 m
+        h = sec["depth"] / 2
+        M.shape(ring.buffer(h, join_style=2), "ELS-WALL", lineweight=35); M.shape(ring.buffer(-h, join_style=2), "ELS-WALL", lineweight=35)
+        for a, b in zip(c[:-1], c[1:]):
+            L = math.dist(a, b); n = max(1, round(L / 5)); ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            for i in range(1, n):
+                x, y = a[0] + ux * L * i / n, a[1] + uy * L * i / n
+                M.poly([(x - uy * h, y + ux * h), (x + uy * h, y - ux * h)], "ELS-WALL", lineweight=18)
+        return
+    if wall["kind"] in ("soldier", "planking"):    # H sections, or channels with the web along the wall
+        h, b2 = sec["depth"] / 2, .15 if wall["kind"] == "soldier" else .5 * float(sec["name"].split()[1].split("x")[0]) / 1000
+        step = sec["spacing"] or 2 * b2
+        for a, b in zip(c[:-1], c[1:]):
+            L = math.dist(a, b); n = max(1, round(L / step)); ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            P = lambda t, d: (a[0] + ux * t - uy * d, a[1] + uy * t + ux * d)
+            for i in range(n):
+                t = L * (i + .5) / n
+                if wall["kind"] == "soldier":
+                    for d in (-h, h): M.poly([P(t - b2, d), P(t + b2, d)], "ELS-WALL", lineweight=25)
+                    M.poly([P(t, -h), P(t, h)], "ELS-WALL", lineweight=18)
+                else: M.poly([P(t - b2 * .9, h), P(t - b2 * .9, -h), P(t + b2 * .9, -h), P(t + b2 * .9, h)], "ELS-WALL", lineweight=25)
+        if wall["kind"] == "soldier": M.shape(ring, "ELS-WALL", lineweight=18)
+        return
+    if wall["kind"] in ("pipe", "bored"):
         r = sec["depth"] / 2
         n = max(8, round(ring.exterior.length / sec["spacing"]))
         for i in range(n):
@@ -358,7 +381,8 @@ def option_plan(M, site, o, crop):
         w = o["wall"]
         line = o.get("line") or o["ring"]
         wall_marks(M, line, w)
-        if w["supports"] and not w["tied"]:
+        if o["type"] == "raking": raking_plan(M, site, o)
+        elif w["supports"] and not w["tied"]:
             lay, face = strut_layout(o)
             M.shape(face.buffer(.3, join_style=2), "ELS-WALING")
             M.shape(face, "ELS-WALING")
@@ -373,8 +397,8 @@ def option_plan(M, site, o, crop):
         if w["tied"]:
             M.shape(o["anchor_zone"], "ELS-TIEBACK")
             c = list(line.exterior.coords)
-            for r in [max(w["supports"], key=lambda r: r["reach"])]:
-                for a, b in zip(c[:-1], c[1:]):
+            for side, a, b in zip(o["side_walls"], c[:-1], c[1:]):
+                for r in ([max(side["wall"]["supports"], key=lambda r: r["reach"])] if side and side["wall"]["supports"] else []):
                     L = math.dist(a, b)
                     n = max(1, int(L / r["spacing"]))
                     ny = ((b[1] - a[1]) / L, -(b[0] - a[0]) / L)
@@ -386,7 +410,8 @@ def option_plan(M, site, o, crop):
         x0, y0, x1, y1 = line.bounds
         by = site.boundary.bounds[3]
         y1 = y1 + 5 * k if abs(by + 2.5 * k - y1 - 4 * k) > 5 * k else by + 9 * k      # clear of the boundary label
-        M.text(x0, y1, f"PROPOSED {'PIPE' if w['kind'] == 'pipe' else 'SHEET'} PILE WALL (TOE {w['toe']:+.1f} mPD)", 2.6, TA.MIDDLE_LEFT)
+        if line.exterior.distance(site.boundary.exterior) < 1.2 and o["type"] == "raking": y1 = y0 - 10 * k
+        M.text(x0, y1, f"PROPOSED {calc.walls.NAMES[w['kind']].upper()} WALL (TOE {w['toe']:+.1f} mPD)", 2.6, TA.MIDDLE_LEFT)
     # section marks
     (cx, cy), ax = section_axes(site)
     b = o["ring"].bounds
@@ -400,6 +425,24 @@ def option_plan(M, site, o, crop):
             M.poly([(x, y), (x + d[0] * sg * 6 * k, y + d[1] * sg * 6 * k)], "ELS-DIM", lineweight=50)
             M.text(x + d[0] * sg * 9 * k, y + d[1] * sg * 9 * k, name, 4)
     M.text(cx, cy - 4 * k, f"FORMATION {site.fl:+.2f} mPD", 2.4)
+
+
+def raking_plan(M, site, o):
+    """Berm extent, first stage cap, raking struts RS and corner struts CS."""
+    g, k, x = o["geom"], M.k, o["rk"]
+    M.shape(g["face"], "ELS-WALING")
+    M.shape(g["face"].buffer(-.3, join_style=2), "ELS-WALING")
+    M.shape(g["crest"], "ELS-CUT"); M.shape(g["toe"], "ELS-CUT")
+    hachure(M, g["toe"], g["crest"])
+    M.hatch(g["core"], "ELS-CAP", "ANSI31", 8)
+    M.shape(g["core"], "ELS-CAP", lineweight=50)
+    for _, a, b in g["rk"]: M.poly([a, b], "ELS-STRUT", lineweight=50)
+    for q in g["cs"]: M.poly([q["a"], q["b"]], "ELS-STRUT", lineweight=40)
+    x0, y0, x1, y1 = g["toe"].bounds
+    M.text(x0 + (x1 - x0) * .27, y0 - 3 * k, f"TOE OF {x['berm_angle']}%%d BERM", 2.2)
+    M.text(x0 + (x1 - x0) * .27, y1 + 3 * k, "FIRST STAGE PILE CAP (HATCHED)", 2.2)
+    a, b = g["rk"][0][1:]
+    M.dim((g["face"].bounds[0], y0 + (y1 - y0) * .2), (x0, y0 + (y1 - y0) * .2), 0.001, f"BERM {x['berm_run']:.1f} m")
 
 
 def _cross(g, c, d):
@@ -470,6 +513,13 @@ def section(M, site, o, name, ox, oy, stage=None, span=None):
         lc = cut(line)
         dp = w["section"]["depth"] / 2
         top = w["top"]
+        near = lambda x: min((q for q in o["side_walls"] if q), key=lambda q: Point(c[0] + d[0] * x, c[1] + d[1] * x).distance(LineString(list(line.exterior.coords)[q["side"] - 1:q["side"] + 1]))) if o.get("side_walls") else None
+        ends = []                                       # (wall, ground level, top of wall) on the left and right
+        for x, sg in zip(lc, (-1, 1)):
+            q = near(x)
+            gl = q["level"] if q else min(site.level_at(c[0] + d[0] * (x + sg), c[1] + d[1] * (x + sg)), top) if o["type"] != "hybrid" else top
+            wl = q["wall"] if q else w
+            ends.append((wl, gl, gl if w["tied"] or not w["struts"] else max(gl, w["struts"][0] + .5)))
         if o["type"] == "hybrid":
             tn = math.tan(math.radians(o["slope"]["angle"]))
             bc = cut(o["bench"])
@@ -480,27 +530,42 @@ def section(M, site, o, name, ox, oy, stage=None, span=None):
                 M.poly(T([(cr[1], site.egl), (bc[1], top), (lc[1] + dp, top)]), "ELS-CUT")
                 M.text(ox + cr[1] + 7 * k, oy + (site.egl + top) / 2, f"MAX. {o['slope']['angle']}%%d", 2.6)
         else:
-            M.poly(T([(x0, top), (lc[0] - dp, top)]), "ELS-GROUND"); M.poly(T([(lc[1] + dp, top), (x1, top)]), "ELS-GROUND")
-        for x in lc:
-            q = T([(x - dp, toe), (x + dp, toe), (x + dp, top + .3), (x - dp, top + .3)])
+            M.poly(T([(x0, ends[0][1]), (lc[0] - dp, ends[0][1])]), "ELS-GROUND"); M.poly(T([(lc[1] + dp, ends[1][1]), (x1, ends[1][1])]), "ELS-GROUND")
+            if abs(ends[0][1] - ends[1][1]) > .05: M.level(ox + x1 - 2 * k, oy + ends[1][1], f"EGL {ends[1][1]:+.2f}", False)
+        for x, (wl, gl, tp) in zip(lc, ends):
+            q = T([(x - dp, wl["toe"]), (x + dp, wl["toe"]), (x + dp, tp + .3), (x - dp, tp + .3)])
             M.poly(q, "ELS-WALL", True)
             from shapely.geometry import Polygon
             M.hatch(Polygon(q), "ELS-WALL", solid=True, color=9)
         inner = (lc[0] + dp, lc[1] - dp)
-        M.poly(T([(inner[0], dig), (inner[1], dig)]), "ELS-CUT")
+        berm = o["type"] == "raking" and (full or stage.get("berm"))
+        if berm and not full:
+            g, rk = o["geom"], o["rk"]
+            cr_, t_ = cut(g["crest"]), cut(g["toe"])
+            zb = max(rk["berm_crest"], dig)
+            f = (zb - dig) / max(rk["berm_crest"] - site.fl, .01)
+            M.poly(T([(inner[0], zb), (cr_[0], zb), (cr_[0] + (t_[0] - cr_[0]) * f, dig), (cr_[1] + (t_[1] - cr_[1]) * f, dig), (cr_[1], zb), (inner[1], zb)]), "ELS-CUT")
+        else: M.poly(T([(inner[0], dig), (inner[1], dig)]), "ELS-CUT")
+        if berm and full:
+            g, rk = o["geom"], o["rk"]
+            cr_, t_ = cut(g["crest"]), cut(g["toe"])
+            for a_, b_, e_ in ((inner[0], cr_[0], t_[0]), (inner[1], cr_[1], t_[1])):
+                M.poly(T([(a_, rk["berm_crest"]), (b_, rk["berm_crest"]), (e_, site.fl)]), "ELS-CUT", linetype="DASHED")
+            co = cut(g["core"])
+            for x in co: M.poly(T([(x, site.fl + .075), (x, site.fl + site.cap_t)]), "ELS-CAP", linetype="DASHED")
+            M.text(ox + (co[0] + co[1]) / 2, oy + site.fl + site.cap_t + 1.8 * k, "CAST FIRST", 2)
+            M.text(ox + t_[1] - 1, oy + site.fl - 2.5 * k, f"{rk['berm_angle']}%%d BERM, REMOVED IN BAYS AFTER STRUTTING", 2, TA.MIDDLE_RIGHT)
         ns = len(w["struts"]) if full else stage["struts"]
         for i, z in enumerate(w["struts"][:ns]):
             sp = w["supports"][i]
+            if w["tied"]: break
             for x, sg in ((inner[0], 1), (inner[1], -1)):
                 M.poly(T([(x, z - .2), (x + sg * .3, z - .2), (x + sg * .3, z + .2), (x, z + .2)]), "ELS-WALING", True)
-            if w["tied"]:
-                a = math.radians(site.p["tieback_angle"])
-                for x, sg in ((lc[0], -1), (lc[1], 1)):
-                    e = (x + sg * sp["free"] * math.cos(a), z - sp["free"] * math.sin(a))
-                    f = (e[0] + sg * sp["fixed"] * math.cos(a), e[1] - sp["fixed"] * math.sin(a))
-                    M.poly(T([(x, z), e]), "ELS-TIEBACK")
-                    M.poly(T([e, f]), "ELS-TIEBACK", linetype="CONTINUOUS", lineweight=70)
-                if full: M.text(ox + inner[0] + .5, oy + z - 3 * k, f"TIE-BACK T{i + 1} {z:+.2f}", 2.2, TA.MIDDLE_LEFT)
+            if o["type"] == "raking":
+                zr, co = o["rk"]["base"], cut(o["geom"]["core"])
+                for x, e in ((inner[0] + .3, co[0]), (inner[1] - .3, co[1])):
+                    for dz in (-.15, .15): M.poly(T([(x, z + dz), (e, zr + dz)]), "ELS-STRUT")
+                M.text(ox + inner[0] + 1.2, oy + z + 2.5 * k, f"RS {z:+.2f} mPD, {o['rk']['beta']:.0f}%%d MAX.", 2.2, TA.MIDDLE_LEFT)
             else:
                 if name == "A":
                     for dz in (-.12, .12):
@@ -520,6 +585,21 @@ def section(M, site, o, name, ox, oy, stage=None, span=None):
                         x = inner[0] + (inner[1] - inner[0]) * j / n
                         for dx in (-.15, .15): M.poly(T([(x + dx, w["struts"][0]), (x + dx, site.fl - 4)]), "ELS-STRUT", lineweight=13)
                 M.text(ox + inner[0] + 3 * k + .3, oy + z + .12 + 2 * k, f"S{i + 1}  {z:+.2f} mPD", 2.2, TA.MIDDLE_LEFT)
+    if w and w["tied"]:
+        a = math.radians(site.p["tieback_angle"])
+        for x, xi, sg, (wl, _, _) in ((lc[0], inner[0], -1, ends[0]), (lc[1], inner[1], 1, ends[1])):
+            for i, z in enumerate(wl["struts"][:len(wl["struts"]) if full else stage["struts"]]):
+                sp = wl["supports"][i]
+                M.poly(T([(xi, z - .2), (xi - sg * .3, z - .2), (xi - sg * .3, z + .2), (xi, z + .2)]), "ELS-WALING", True)
+                e = (x + sg * sp["free"] * math.cos(a), z - sp["free"] * math.sin(a))
+                f = (e[0] + sg * sp["fixed"] * math.cos(a), e[1] - sp["fixed"] * math.sin(a))
+                M.poly(T([(x, z), e]), "ELS-TIEBACK")
+                M.poly(T([e, f]), "ELS-TIEBACK", linetype="CONTINUOUS", lineweight=70)
+                if full: M.text(ox + xi - sg * .5, oy + z - 3 * k, f"TIE-BACK T{i + 1} {z:+.2f}", 2.2, TA.MIDDLE_LEFT if sg < 0 else TA.MIDDLE_RIGHT)
+    if o["type"] == "raking" and not full and stage.get("core") and site.cap_t:
+        co = cut(o["geom"]["core"])
+        M.poly(T([(co[0], site.fl + .075), (co[1], site.fl + .075), (co[1], site.fl + site.cap_t), (co[0], site.fl + site.cap_t)]), "ELS-CAP", True)
+        M.text(ox + (co[0] + co[1]) / 2, oy + site.fl + site.cap_t / 2, "CAP, 1ST STAGE", 2.2)
     # cap, boundary, water, neighbours
     if full or stage.get("cap"):
         cp = cut(site.cap)
@@ -539,12 +619,13 @@ def section(M, site, o, name, ox, oy, stage=None, span=None):
     for xa, xb in ((x0, gl), (gr, x1)):
         M.poly(T([(xa, site.gwl), (xb, site.gwl)]), "ELS-WATER")
     M.level(ox + x0 + 2 * k, oy + site.gwl, f"DESIGN GWL {site.gwl:+.2f}")
-    M.level(ox + x0 + 2 * k, oy + site.egl, f"EGL {site.egl:+.2f}")
+    gl0 = ends[0][1] if w and o["type"] != "hybrid" else site.egl
+    M.level(ox + x0 + 2 * k, oy + gl0, f"EGL {gl0:+.2f}")
     if dig < (w["top"] if w else site.egl) - .05:
         M.level(ox + inner[0] + (inner[1] - inner[0]) * .72, oy + dig, f"{dig:+.2f}")
     if w:
-        M.text(ox + lc[0], oy + toe - 2.5 * k, f"TOE {toe:+.1f} mPD", 2.2)
-        if full: M.dim((ox + inner[1] - 5 * k, oy + site.fl), (ox + inner[1] - 5 * k, oy + w["top"]), 0.001, f"H = {w['H']:.2f} m")
+        for x, (wl, _, _) in zip(lc, ends): M.text(ox + x, oy + wl["toe"] - 2.5 * k, f"TOE {wl['toe']:+.1f} mPD", 2.2)
+        if full: e = (48 if w["tied"] else 5) * k; M.dim((ox + inner[1] - e, oy + site.fl), (ox + inner[1] - e, oy + ends[1][1]), 0.001, f"H = {ends[1][1] - site.fl:.2f} m")
     if full:
         for n in site.neigh:
             r = cut(n["poly"])
@@ -636,9 +717,11 @@ def to_pdf(doc, names, path):
         data = b.get_pdf_bytes(page, settings=layout.Settings(fit_page=False, scale=1))
         one = pymupdf.open("pdf", data)
         # text is drawn as outlines, so lay invisible text over it to make the sheets searchable
+        under = one[0].new_shape()                      # one commit for the sheet; a call per text is slow
         for t in doc.layouts.get(n).query("TEXT"):
             x, y, _ = t.get_placement()[1]
-            one[0].insert_text((x * 72 / 25.4, (H - y) * 72 / 25.4), t.dxf.text, fontsize=t.dxf.height * 72 / 25.4 * 1.35, render_mode=3)
+            under.insert_text((x * 72 / 25.4, (H - y) * 72 / 25.4), t.dxf.text, fontsize=t.dxf.height * 72 / 25.4 * 1.35, render_mode=3)
+        under.commit()
         out.insert_pdf(one)
     style.dxf.font = "arial.ttf"
     out.save(path, deflate=True, garbage=3)

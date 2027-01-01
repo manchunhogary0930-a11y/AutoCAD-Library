@@ -133,7 +133,7 @@ class Rules(unittest.TestCase):
         _, _, o = self.opts(strata=st, formation_level=-1.5)
         self.assertLess(o["A"]["wall"]["heave"], 1.5)
         self.assertEqual(o["A"]["status"], "Needs further design")
-        self.assertEqual(o["A"]["wall"]["kind"], "pipe")      # no sheet pile carries it
+        self.assertIn(o["A"]["wall"]["kind"], ("pipe", "bored"))      # no sheet pile carries it
         self.assertTrue(o["A"]["wall"]["fos_short"] is not None)
 
     def test_overstressed_is_not_feasible(self):
@@ -149,6 +149,101 @@ class Rules(unittest.TestCase):
     def test_bad_input(self):
         for kw in (dict(pile_cap=[]), dict(parameters=dict(max_angle=20)), dict(formation_level=6), dict(strata=[]), dict(site_boundary=[[0, 0], [1, 1], [0, 1], [1, 0]])):
             with self.assertRaises(ValueError): site(**kw)
+
+
+class Alternatives(unittest.TestCase):
+    """Wall types, strut levels, uneven ground and raking struts."""
+    def test_concrete_moments(self):
+        import els_walls as W
+        # slab by hand: d = 0.705, T = 0.004*0.8*0.87*500e3 = 1392 kN, a = 1392/(0.45*35e3) = 0.0884, z = 0.661
+        self.assertAlmostEqual(W.slab_moment(.8, .004), 920, delta=3)
+        # round section against a fine bar ring and a numerical compression block
+        D, r = .9, .02
+        As = r * math.pi * D * D / 4
+        ys = np.cos(np.linspace(0, 2 * math.pi, 2000, endpoint=False)) * (D / 2 - .107)
+        y = np.linspace(-D / 2, D / 2, 20001); b = 2 * np.sqrt(np.maximum(D * D / 4 - y * y, 0))
+        def solve(x):
+            on = y >= D / 2 - .9 * x
+            f = .45 * 35e3 * b * on * (y[1] - y[0])
+            s = np.clip(.0035 * (x - (D / 2 - ys)) / x * 2e5, -435, 435) * 1000 * As / 2000
+            return f.sum() + s.sum(), (f * y).sum() + (s * ys).sum()
+        lo, hi = .05, .9
+        for _ in range(50):
+            m = (lo + hi) / 2
+            lo, hi = (lo, m) if solve(m)[0] > 0 else (m, hi)
+        self.assertAlmostEqual(W.circle_moment(D, r), solve(lo)[1], delta=.02 * solve(lo)[1])
+
+    def test_wall_types(self):
+        import els_walls as W
+        s = site(); line = s.cap.buffer(1.35, join_style=2)
+        w = c.wall_design(s, line, s.egl, s.q)
+        r = {x["kind"]: x for x in W.study(s, w, 4.0)}
+        self.assertEqual(set(r), set(W.NAMES))
+        self.assertEqual(r["planking"]["verdict"], "Not suitable"); self.assertTrue(r["sheet"]["best"])
+        self.assertEqual({x["kind"] for x in W.study(s, w, .5) if "m of room" in x["why"]}, {"bored", "diaphragm"})
+        hard = site(strata=[dict(name="CDG", top=5.0, gamma=19, phi=35, c=5, N=60)])
+        self.assertIn("pre-boring", next(x for x in W.study(hard, c.wall_design(hard, line, 5, 20)) if x["kind"] == "sheet")["why"])
+        for k in W.NAMES:
+            self.assertEqual(c.wall_design(site(parameters=dict(wall_type=k)), line, 5, 20)["kind"], k)
+        with self.assertRaises(ValueError): c.wall_design(site(parameters=dict(wall_type="brick")), line, 5, 20)
+
+    def test_strut_levels(self):
+        import els_walls as W
+        s = site(parameters=dict(strut_levels=[3.0])); line = s.cap.buffer(1.35, join_style=2)
+        w = c.wall_design(s, line, 5, 20)
+        self.assertEqual(w["struts"], [3.0])
+        r = W.strut_study(site(), line, 5, 20, [4.0, 2.0])
+        mid = next(x for x in r if x["levels"] == [3.0])
+        self.assertEqual(mid["M"], w["M"]); self.assertEqual(sum(x["best"] for x in r), 1); self.assertEqual(sum(x["drawn"] for x in r), 1)
+        with self.assertRaises(ValueError): c.wall_design(site(parameters=dict(strut_levels=[3.0, 2.5])), line, 5, 20)
+
+    def uneven(self, high):
+        return [[x, y, z] for x in (835100, 835117, 835134) for y, z in ((819500, 5.0), (819526, high))]
+
+    def test_uneven_ground_adds_tiebacks(self):
+        o = {x["key"]: x for x in c.options(site(ground_points=self.uneven(7.5)))["options"]}
+        self.assertEqual(o["E"]["type"], "tied")
+        h = [x["level"] for x in o["E"]["side_walls"]]
+        self.assertGreater(max(h) - min(h), 2)
+        for x in o["E"]["side_walls"]: self.assertAlmostEqual(x["wall"]["H"], x["level"] + .5, delta=.01)
+        self.assertEqual(o["A"]["status"], "Needs further design")           # top strut is above the low side
+        self.assertEqual(o["A"]["wall"]["top"], max(h))
+        for k in "AC":                     # no option may prop against air on the low side and still be called feasible
+            if k in o and o[k].get("wall", {}).get("struts") and max(o[k]["wall"]["struts"]) > min(h) - .3: self.assertNotEqual(o[k]["status"], "Feasible")
+        for r in o["A"]["strut_study"]: self.assertFalse(r["ok"] and max(r["levels"] or [0]) > min(h) - .3)
+        if "rk" in o["F"]: self.assertLessEqual(o["F"]["rk"]["level"], min(h) - .5)
+        self.assertNotIn("E", [x["key"] for x in c.options(site(ground_points=self.uneven(5.6)))["options"]])
+
+    def test_tieback_layers(self):
+        s = site(groundwater_high=1.0, formation_level=0.5); line = s.cap.buffer(1.35, join_style=2)
+        long = lambda w: max(r["fixed"] for r in w["supports"])
+        a, b = c.wall_design(s, line, 5, 20, tied=True), c.tied_design(s, line, 5)
+        self.assertLessEqual(long(b), long(a)); self.assertGreaterEqual(len(b["struts"]), len(a["struts"]))
+
+    def test_raking_struts(self):
+        import els_rake as R
+        s = site()
+        F = next(x for x in c.options(s)["options"] if x["key"] == "F")
+        k, g = F["rk"], F["geom"]
+        self.assertEqual(F["status"], "Feasible")
+        self.assertLessEqual(k["berm_angle"], 30); self.assertGreaterEqual(k["hold"], 1.5); self.assertGreaterEqual(F["wall"]["fos_first"], 1.49)
+        self.assertTrue(s.boundary.contains(F["ring"])); self.assertTrue(s.cap.buffer(.01).contains(g["core"]))
+        self.assertGreaterEqual(g["core"].distance(g["face"].exterior), k["berm_run"])
+        self.assertAlmostEqual(k["berm_run"], k["berm_width"] + (k["berm_crest"] + .5) / math.tan(math.radians(k["berm_angle"])), delta=.1)
+        x = k["sides"][0]; b = math.atan2(k["level"] - k["base"], x["run"])
+        self.assertAlmostEqual(x["N"], 1.4 * k["T"] * x["spacing"] / math.cos(b), delta=.02 * x["N"])
+        self.assertAlmostEqual(x["V"], k["T"] * x["spacing"] * math.tan(b), delta=.02 * x["V"])
+        # the strut stays above the berm: check at the edge of the berm top
+        self.assertGreater(k["level"] - k["berm_width"] * math.tan(b), k["berm_crest"] + .2)
+        # square corner: force 1.41 x load x length for a 45 degree strut
+        sq = dict(face=Point(0, 0).buffer(10, cap_style=3), core=Point(0, 0).buffer(4, cap_style=3))
+        sides, rk, cs = R.layout(s, sq, 3.0)
+        self.assertEqual(len(rk), 12); self.assertAlmostEqual(cs[0]["k"], 3 * math.sqrt(2), delta=.01); self.assertAlmostEqual(cs[0]["thrust"], 3, delta=.01)
+        for i, a, b in rk: self.assertAlmostEqual(math.dist(a, b), 6, delta=.01)
+
+    def test_raking_needs_room(self):
+        o = {x["key"]: x for x in c.options(site(site_boundary=[[835107, 819504], [835129, 819504], [835129, 819520], [835107, 819520]]))["options"]}
+        self.assertEqual(o["F"]["status"], "Not feasible")
 
 
 class WholeSite(unittest.TestCase):

@@ -137,7 +137,7 @@ def _wall(site, t, pairs):
         s = calc.Site(dict(site_boundary=sq(60), pile_caps=[dict(name="C", polygon=sq(6))], ground_level=-up, formation_level=-up - h, groundwater_high=-gw,
                            surcharge=site.d.get("surcharge", 10) + up * site.d["strata"][0]["gamma"], cap_thickness=1.5,
                            strata=[dict({k: v for k, v in l.items() if k != "depth"}, top=-l["depth"]) for l in site.d["strata"]],
-                           parameters=dict(strut_layers=t["layers"], gwl_rise=0, strut_spacing=site.p["waling_span"], wall_type="sheet")))
+                           parameters=dict(strut_layers=t["layers"], gwl_rise=0, strut_spacing=site.p["waling_span"], wall_type="sheet", min_sheet="FSP IV")))
         s.gwl = min(-gw, -up)
         des.append(calc.wall_design(s, s.cap, s.egl, s.q))
     big = max(des, key=lambda w: w["util"])

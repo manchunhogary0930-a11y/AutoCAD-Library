@@ -10,9 +10,13 @@ Units: m, kN, kPa, mPD.
 """
 import math
 
+from copy import copy
+
 import numpy as np
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
+
+import els_walls as walls
 
 GW = 9.81
 FS_TOE, FS_HYD, FS_HEAVE, F_STRUCT = 1.5, 1.5, 1.5, 1.4   # APP-57 para 7, App A 2.3.1; EP1 Table 6.1
@@ -29,14 +33,17 @@ DEFAULTS = dict(
     gwl_rise=1.0, water_model="seepage", consequence_category=1,
     boundary_margin=0.3, batter_berm=1.0, settlement_ratio=0.003,
     tieback_angle=20.0, tieback_spacing=3.0, tieback_bond_kpa=100.0, tieback_fos=3.0, tieback_hole=0.15, pressure_relief=False,
-    steel_py=265.0, frame_py=345.0, u_pile_factor=0.8,
+    steel_py=265.0, frame_py=345.0, u_pile_factor=0.8, min_sheet="FSP II",
+    level_difference=1.0,      # m between two sides from which a tied-back option is added
+    berm_width=1.5, berm_clear=0.5, min_core=3.0, max_rake=45.0, hold_fos=1.5,      # raking struts
 )
 KEYS = set("project address drawing_prefix date site_boundary pile_caps cap_thickness ground_level formation_level groundwater_high "
-           "groundwater_low rockhead_level surcharge strata boreholes neighbours utilities adjoining_land parameters notes".split())
+           "groundwater_low rockhead_level ground_points surcharge strata boreholes neighbours utilities adjoining_land parameters notes".split())
 SLOPE_FOS = {1: 1.4, 2: 1.2, 3: 1.05}   # GMS Table 5.1; category 3 is "> 1.0"
 
 # name, kg per m2 of wall, I cm4/m, Z cm3/m, depth m  (BD sample ELS drawing E002)
-SHEET = [("FSP IV", 190.0, 38600, 2270, 0.34), ("FSP VIL", 240.0, 86000, 3820, 0.45)]
+SHEET = [("FSP II", 120.0, 8740, 874, 0.20), ("FSP III", 150.0, 16800, 1340, 0.25), ("FSP IV", 190.0, 38600, 2270, 0.34),
+         ("FSP VL", 210.0, 63000, 3150, 0.40), ("FSP VIL", 240.0, 86000, 3820, 0.45)]
 # outside diameter mm, thickness mm, pile spacing m
 PIPE = [(219.1, 10, .4), (273.0, 12.5, .45), (323.9, 12.5, .5), (406.4, 12.5, .6), (508.0, 16, .7),
         (610.0, 16, .8), (610.0, 20, .8), (711.0, 20, .9), (813.0, 25, 1.0)]
@@ -53,7 +60,7 @@ class Site:
     def __init__(self, d):
         self.d = d
         self.p = {**DEFAULTS, **d.get("parameters", {})}
-        odd = sorted(set(d) - KEYS) + sorted(set(d.get("parameters", {})) - set(DEFAULTS) - {"wall_type", "include_tieback", "strut_layers"})
+        odd = sorted(set(d) - KEYS) + sorted(set(d.get("parameters", {})) - set(DEFAULTS) - {"wall_type", "include_tieback", "strut_layers", "strut_levels", "include_raking"})
         if odd:
             raise ValueError("Input names not recognised: " + ", ".join(odd))
         need = ("site_boundary", "pile_caps", "ground_level", "formation_level", "strata", "groundwater_high")
@@ -69,12 +76,23 @@ class Site:
             self.cap = self.cap.minimum_rotated_rectangle
             self.warn.append("Separate pile caps are enclosed in one rectangular excavation.")
         self.egl, self.fl = float(d["ground_level"]), float(d["formation_level"])
+        self.pts = [tuple(map(float, q)) for q in d.get("ground_points", [])]
+        self.strata = sorted((dict(s) for s in d["strata"]), key=lambda s: -s["top"])
+        self.side_levels = []
+        if self.pts:                                # the highest side governs the design; every side keeps its own level
+            e = list(self.cap.buffer(self.p["working_space"] + .35, join_style=2).exterior.coords)
+            self.side_levels = [max(self.level_at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for t in (.1, .5, .9)) for a, b in zip(e[:-1], e[1:])]
+            top = max(self.side_levels + [self.egl])
+            if top > self.egl + .01:
+                self.warn.append(f"The ground reaches {top:+.2f} mPD on the highest side. Options A, B and C are designed for that level all round.")
+                self.egl = round(top, 2)
+                if self.strata: self.strata[0]["top"] = max(self.strata[0]["top"], self.egl)
+        self.diff = max(self.side_levels) - min(self.side_levels) if self.side_levels else 0.0
         self.H = round(self.egl - self.fl, 3)
         if self.H <= 0:
             raise ValueError("formation_level must be below ground_level")
         if not self.boundary.buffer(0.01).contains(self.cap):
             self.warn.append("The pile cap itself extends beyond the site boundary.")
-        self.strata = sorted(d["strata"], key=lambda s: -s["top"])
         for s in self.strata:
             for k in ("name", "top", "gamma", "phi"):
                 if k not in s:
@@ -92,6 +110,19 @@ class Site:
         self.gwl_obs = gwl
         self.gwl_low = d.get("groundwater_low")
         self.gwl = min(dgwl(gwl, self.fl, self.H, self.p["gwl_rise"]), self.egl)
+
+    def level_at(self, x, y):
+        """Ground level from the spot levels, weighted by inverse distance to the fourth power; ground_level if there are none."""
+        if not self.pts: return self.egl
+        w = [1 / max((x - a) ** 2 + (y - b) ** 2, 1e-4) ** 2 for a, b, _ in self.pts]
+        return round(sum(k * q[2] for k, q in zip(w, self.pts)) / sum(w), 2)
+
+    def at(self, egl=None, fl=None, **params):
+        """The same ground with another ground level, dig level or parameters."""
+        s = copy(self)
+        s.egl, s.fl = self.egl if egl is None else egl, self.fl if fl is None else fl
+        s.H, s.gwl, s.p = round(s.egl - s.fl, 3), min(self.gwl, self.egl if egl is None else egl), {**self.p, **params}
+        return s
 
     def layer(self, lvl):
         cur = self.strata[0]
@@ -413,6 +444,20 @@ def piping(site, toe):
     return (s["gamma"] - GW) * d / (GW * head)
 
 
+def tied_design(site, line, top):
+    """A tied-back wall, with up to three more layers where that brings every bond length within 10 m."""
+    w = wall_design(site, line, top, site.q, tied=True)
+    long = lambda x: max([r["fixed"] for r in x["supports"]] or [0])
+    if site.p.get("strut_levels") is not None or site.p.get("strut_layers") is not None or long(w) <= 10: return w
+    n, room = len(w["struts"]), top - site.p["first_strut_depth"] - site.fl - 1.2
+    for k in range(n + 1, n + 4):
+        if room / (k - 1) < 1.5: break             # layers closer than 1.5 m are not practical
+        x = wall_design(site.at(strut_layers=k), line, top, site.q, tied=True)
+        if long(x) < long(w): w = x
+        if long(w) <= 10: break
+    return w
+
+
 def wall_design(site, line, top, q, tied=False, full=True):
     """Size an embedded wall on plan line `line` (Polygon), wall head at level `top`. `full` adds the overall stability
     search, which is slow; els_stage.py runs it once per wall length instead."""
@@ -421,15 +466,20 @@ def wall_design(site, line, top, q, tied=False, full=True):
     dig = site.fl - p["over_excavation"]
     # strut levels
     struts = []
-    if p.get("strut_layers") is not None:          # number of layers fixed by the user
+    clear = 1.2 if tied else max(1.2, site.cap_t + 0.5)      # struts pass above the cap; tie-backs do not cross it
+    if p.get("strut_levels") is not None:          # levels fixed by the user, or by the strut level study
+        struts = sorted((round(float(z), 2) for z in p["strut_levels"] if z < top - .2), reverse=True)
+        if any(z < site.fl + .5 for z in struts) or any(a - b < 1 for a, b in zip(struts, struts[1:])):
+            raise ValueError("strut_levels must be at least 0.5 m above formation and 1 m apart")
+    elif p.get("strut_layers") is not None:        # number of layers fixed by the user
         n = int(p["strut_layers"])
         if n:
             z1 = top - p["first_strut_depth"]
-            zl = min(site.fl + max(1.2, site.cap_t + 0.5), z1 - 1.5 * (n - 1))
+            zl = min(site.fl + clear, z1 - 1.5 * (n - 1))
             struts = [round(z1 - i * (z1 - zl) / max(n - 1, 1), 2) for i in range(n)]
     elif H > p["cantilever_max"]:
         z1 = top - p["first_strut_depth"]
-        zl = site.fl + max(1.2, site.cap_t + 0.5)
+        zl = site.fl + clear
         if z1 - zl < 1.5:                          # one layer, low enough to be useful and clear of the cap
             struts = [round(max(min(zl, z1), top - 1.5), 2)]
         else:
@@ -506,21 +556,14 @@ def wall_design(site, line, top, q, tied=False, full=True):
     elif struts: load_rule = "staged limit equilibrium"
     # section
     Zreq = F_STRUCT * Mmax * 1000 / p["steel_py"]
-    pick = None
-    if kind == "sheet":
-        for n, kg, I, Z, dep in SHEET:
-            pick = dict(name=n, kgm2=kg, I=I, Z=Z * p["u_pile_factor"], depth=dep, spacing=None)
-            if pick["Z"] >= Zreq: break
+    pick = walls.pick(kind, p, Zreq)
+    for other in ("pipe", "bored"):
         if pick["Z"] < Zreq and not p.get("wall_type"):
-            kind, why = "pipe", "no listed sheet pile carries the preliminary moment"
-    if kind == "pipe":
-        for D, t, s in PIPE:
-            kg, I, Z = _chs(D, t)
-            pick = dict(name=f"CHS {D:g}x{t:g} @ {s * 1000:.0f} c/c", kgm2=kg / s, I=I / s, Z=Z / s, depth=D / 1000, spacing=s)
-            if pick["Z"] >= Zreq: break
+            kind, why = other, f"no listed {walls.NAMES[kind].lower()} section carries the preliminary moment"
+            pick = walls.pick(kind, p, Zreq)
     util = Zreq / pick["Z"]
     if util > 1:
-        notes.append(("Major", f"No listed wall section carries the preliminary moment (utilisation {util:.2f}). Add a strut layer or use a bored pile wall."))
+        notes.append(("Major", f"No listed wall section carries the preliminary moment (utilisation {util:.2f}). Add a strut layer or use a stronger wall type."))
     if struts and max(env) <= 0:
         notes.append(("Query", "Strut forces came out as zero; check the soil parameters."))
     # lateral supports
@@ -545,7 +588,7 @@ def wall_design(site, line, top, q, tied=False, full=True):
             fixed = max(3.0, F * p["tieback_fos"] / (math.pi * p["tieback_hole"] * p["tieback_bond_kpa"]))
             row.update(F=round(F), free=round(free, 1), fixed=round(fixed, 1), reach=round((free + fixed) * math.cos(a), 1))
             if fixed > 10:
-                notes.append(("Major", f"Tie-back layer {i + 1} needs a {fixed:.0f} m bond length, more than 10 m. Add a layer, or prove a higher bond by trial tests."))
+                notes.append(("Major", f"Tie-back layer {i + 1} needs a {fixed:.0f} m bond length, more than 10 m. Prove a higher bond by trial tests, use a larger hole, or add a layer where there is height for it."))
         else:
             le = W / math.ceil(W / p["max_strut_unsupported"] - 1e-9)
             N = F_STRUCT * env[i] * s
@@ -594,7 +637,7 @@ def wall_design(site, line, top, q, tied=False, full=True):
                 struts=struts, stages=stages, M=round(Mmax, 0), section=pick, util=round(util, 2), supports=sup, tied=tied,
                 piping=None if fos_p is None else round(min(fos_p, 99), 2), heave=None if heave is None else round(heave, 2),
                 ok=not any(n[0] == "Major" and ("overstressed" in n[1] or "No listed wall" in n[1] or "bond length" in n[1] or "Base heave" in n[1] or "Overall stability" in n[1] or "Uplift FoS" in n[1] or "Short-term toe" in n[1] or "Piping FoS" in n[1] or "20% extra" in n[1]) for n in notes),
-                curtain=(kind == "pipe" and site.gwl > site.fl), q=round(q, 1), L=L, W=W, notes=notes)
+                curtain=(kind in walls.CURTAIN and site.gwl > site.fl), q=round(q, 1), L=L, W=W, notes=notes)
 
 
 # ---------------------------------------------------------------- open cut
@@ -725,14 +768,23 @@ def options(site):
     wall_only = [x["side"] for x in sd if x["outside"]]
 
     # wall line next to the pile cap, kept inside the boundary
-    space, extra = ws, []
-    line = site.cap.buffer(space + 0.35, join_style=2)
-    while not site.boundary.buffer(-p["boundary_margin"]).contains(line.buffer(0.35, join_style=2)) and space > p["min_working_space"]:
-        space = round(space - 0.1, 2)
-        line = site.cap.buffer(space + 0.35, join_style=2)
+    def place(hw):
+        space = ws
+        line = site.cap.buffer(space + hw, join_style=2)
+        while not site.boundary.buffer(-p["boundary_margin"]).contains(line.buffer(hw, join_style=2)) and space > p["min_working_space"]:
+            space = round(space - 0.1, 2)
+            line = site.cap.buffer(space + hw, join_style=2)
+        return space, line
+    hw, extra = 0.35, []
+    space, line = place(hw)
+    w = wall_design(site, line, site.egl, site.q)
+    if w["section"]["depth"] / 2 > hw:             # a thick concrete or pipe wall stands further out
+        hw = w["section"]["depth"] / 2
+        space, line = place(hw)
+        w = wall_design(site, line, site.egl, site.q)
     if space < ws:
         extra.append(("Minor", f"Working space at the pile cap is reduced to {space:.1f} m to keep the wall inside the boundary."))
-    inside = site.boundary.contains(line.buffer(0.35, join_style=2))
+    inside = site.boundary.contains(line.buffer(hw, join_style=2))
     if not inside:
         extra.append(("Major", "There is no room for a wall between the pile cap and the site boundary, even with reduced working space. Set the cap back or cast it against the wall."))
     ratio = line.area / line.minimum_rotated_rectangle.area
@@ -743,13 +795,25 @@ def options(site):
         return dict(key=key, title=title, ring=ring, settle=_settle(site, ring, H), notes=[], consents=[], outside=0.0, land=[], proposal=False)
 
     # A
-    w = wall_design(site, line, site.egl, site.q)
-    A = common("A", ("Pipe pile" if w["kind"] == "pipe" else "Sheet pile") + " wall adjacent to the pile cap, " +
+    uneven = site.diff >= p["level_difference"]
+    gap = f"The ground level differs by {site.diff:.1f} m between the sides ({max(site.side_levels):+.2f} to {min(site.side_levels):+.2f} mPD)" if uneven else ""
+    A = common("A", walls.NAMES[w["kind"]] + " wall adjacent to the pile cap, " +
                (f"{len(w['struts'])} strut layer(s)" if w["struts"] else "cantilever"), line)
     A.update(type="wall", wall=w, space=space, volume=line.area * H, status="Feasible" if inside else "Not feasible",
              notes=extra + w["notes"], trigger=leaves)
     A["reason"] = (f"The open cut would cross the site boundary on side(s) {', '.join(map(str, wall_only)) or 'at corners'}, so the wall is placed next to the pile cap and all works stay inside the site."
                    if leaves else "The open cut fits inside the site, so this wall is a fallback rather than a necessity.")
+    def unbalanced(o):
+        """Struts from wall to wall on uneven ground: say so, and refuse a strut with no ground behind it on the low side."""
+        st = o["wall"]["struts"]
+        if not uneven or not st: return
+        low = min(site.side_levels)
+        hi = [z for z in st if z > low - .3]
+        o["notes"].append(("Major", f"{gap}. Struts from wall to wall carry an unbalanced load (EP1 4.4.1); see the tied-back option and check the low side wall for the push from the high side."))
+        if hi:
+            o["notes"].append(("Major", f"The strut at {hi[0]:+.2f} mPD is above or within 0.3 m of the ground on the lowest side ({low:+.2f} mPD), so it has nothing to bear on there. Lower it or tie the high side back."))
+            if o["status"] == "Feasible": o["status"] = "Needs further design"
+    unbalanced(A)
     res.append(A)
 
     # B
@@ -797,27 +861,44 @@ def options(site):
     res.append(B)
 
     # C: the hybrid if a useful batter fits inside the site, otherwise tie-backs
-    room = min(x["room"] for x in sides(site, line.buffer(0.35, join_style=2), 0)) - p["boundary_margin"] - p["batter_berm"]
+    room = min(x["room"] for x in sides(site, line.buffer(hw, join_style=2), 0)) - p["boundary_margin"] - p["batter_berm"]
     up = cut_angle(site, H / 2, site.egl - H / 2)
     tu = math.tan(math.radians(up["angle"]))
     h1 = min(room * tu, H / 2) if room > 0 and up["ok"] else 0
     if h1 >= 1.0:
         h1 = math.floor(h1 * 10) / 10
         w = wall_design(site, line, site.egl - h1, site.q + h1 * site.strata[0]["gamma"])
-        top = line.buffer(0.35 + p["batter_berm"] + h1 / tu, join_style=2)
+        top = line.buffer(hw + p["batter_berm"] + h1 / tu, join_style=2)
         C = common("C", f"Hybrid: {h1:.1f} m upper cut at {up['angle']} degrees inside the site, short wall below", top)
-        C.update(type="hybrid", wall=w, slope=up, h1=h1, bench=line.buffer(0.35 + p["batter_berm"], join_style=2), line=line,
-                 volume=line.area * (H - h1) + volume(line.buffer(0.35 + p["batter_berm"], join_style=2), tu, h1), notes=list(extra) + w["notes"], status="Feasible" if inside else "Not feasible")
+        C.update(type="hybrid", wall=w, slope=up, h1=h1, bench=line.buffer(hw + p["batter_berm"], join_style=2), line=line,
+                 volume=line.area * (H - h1) + volume(line.buffer(hw + p["batter_berm"], join_style=2), tu, h1), notes=list(extra) + w["notes"], status="Feasible" if inside else "Not feasible")
         C["reason"] = f"Cutting the top {h1:.1f} m back inside the site lowers the wall height from {H:.1f} m to {H - h1:.1f} m without using other land."
+        unbalanced(C)
         res.append(C)
-    if h1 < 1.0 or p.get("include_tieback"):
-        w = wall_design(site, line, site.egl, site.q, tied=True)
-        k = "C" if h1 < 1.0 else "D"
+    if h1 < 1.0 or p.get("include_tieback") or uneven:
+        k = "C" if h1 < 1.0 else "E"
+        ring = list(line.exterior.coords)
+        sw = []
+        for i, (a, b) in enumerate(zip(ring[:-1], ring[1:])):          # each side for its own ground level
+            z = site.side_levels[i] if uneven and i < len(site.side_levels) else site.egl
+            if z - site.fl < .5: sw.append(None); continue
+            old = next((x for x in sw if x and abs(x["level"] - z) < .005), None)
+            sw.append(dict(side=i + 1, level=z, wall=old["wall"] if old else tied_design(site.at(egl=z), line, z)))
+        w = max((x["wall"] for x in sw if x), key=lambda x: x["H"])
         if w["struts"]:
             reach = max(r["reach"] for r in w["supports"])
             C = common(k, f"Tied-back wall adjacent to the pile cap, {len(w['struts'])} layer(s), no struts", line)
-            zone = line.buffer(0.35 + reach, join_style=2).difference(site.boundary)
-            C.update(type="tied", wall=w, reach=reach, volume=line.area * H, notes=list(extra) + w["notes"], outside=round(zone.area, 1), anchor_zone=zone)
+            zone = []
+            for x, a, b in zip(sw, ring[:-1], ring[1:]):
+                if not x or not x["wall"]["supports"]: continue
+                L = math.dist(a, b); u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+                v = (u[1], -u[0]) if line.exterior.is_ccw else (-u[1], u[0])
+                e = hw + max(r["reach"] for r in x["wall"]["supports"])
+                x["zone"] = Polygon([a, b, (b[0] + v[0] * e, b[1] + v[1] * e), (a[0] + v[0] * e, a[1] + v[1] * e)])
+                zone.append(x["zone"])
+            zone = unary_union(zone).difference(site.boundary)
+            C.update(type="tied", wall=w, reach=reach, volume=line.area * H, notes=list(extra) + [n for x in {id(x["wall"]): x for x in sw if x}.values() for n in ((v, (f"Side {x['side']}: " if uneven else "") + t) for v, t in x["wall"]["notes"])], outside=round(zone.area, 1), anchor_zone=zone, side_walls=sw)
+            w["ok"] = all(x["wall"]["ok"] for x in sw if x)
             for a in site.land:
                 if zone.intersection(a["poly"]).area > 0.5:
                     C["consents"].append(f"{a['name']} (underground only): " + consent(a.get("tenure"), True))
@@ -827,24 +908,58 @@ def options(site):
                 C["consents"].append(f"{rest.area:.0f} m2 of the tie-back zone outside the boundary has no owner recorded: identify the tenure first.")
             hit = [n["name"] for n in site.neigh if n["poly"].intersects(zone)]
             if hit: C["notes"].append(("Major", "Tie-backs pass below " + ", ".join(hit) + ": check foundations and get the owner's permission."))
+            cross = [f"{u['name']} on side {x['side']}" for u in site.util for x in sw if x and "zone" in x and u["line"].intersects(x["zone"]) and u.get("level", -99) < x["wall"]["struts"][0] + .5]
+            if cross: C["notes"].append(("Major", "A tie-back may meet " + ", ".join(sorted(set(cross))) + ": survey the service and keep a clear distance."))
             C["status"] = "Not feasible" if not inside else "Subject to consent" if zone.area > 0.5 else "Feasible"
-            C["reason"] = f"Tie-backs reach {reach:.1f} m from the wall and leave the excavation free of struts."
+            C["reason"] = (gap + ", so struts across the pit would be out of balance. Each side is tied back for its own level. " if uneven else "") + f"Tie-backs reach {reach:.1f} m from the wall and leave the excavation free of struts."
         else:
-            C = common(k, "Full-site open face: cantilever wall set back to the site boundary", site.boundary.buffer(-p["boundary_margin"] - .35, join_style=2))
+            C = common(k, "Full-site open face: cantilever wall set back to the site boundary", site.boundary.buffer(-p["boundary_margin"] - hw, join_style=2))
             w = wall_design(site, C["ring"], site.egl, site.q)
             C.update(type="wall", wall=w, space=None, volume=C["ring"].area * H, notes=w["notes"], status="Feasible" if inside else "Not feasible")
             C["reason"] = "The wall follows the site boundary, which gives the widest working area around the pile cap."
         res.append(C)
+    # F: raking struts to a pile cap cast first inside a berm
+    if A["wall"]["struts"] and p.get("include_raking", True):
+        import els_rake
+        back = site.boundary.buffer(-p["boundary_margin"] - hw, join_style=2)
+        lines = [("next to the pile cap", line)] + ([("just inside the site boundary", back)] if back.geom_type == "Polygon" and back.area > line.area * 1.05 and inside else [])
+        x = els_rake.option(site, lines)
+        F = common("F", f"Inclined (raking) struts to the part-built pile cap, wall {x.get('where', lines[0][0])}", x["line"])
+        if x["ok"]:
+            k = x["rk"]
+            F.update(type="raking", wall=x["wall"], rk=k, geom=x["geom"], slope=x["geom"]["cut"], volume=x["line"].area * H, notes=x["notes"], status="Feasible" if inside else "Not feasible")
+            F["reason"] = (f"The middle is dug first, leaving a soil berm at {k['berm_angle']} degrees that reaches {k['berm_run']:.1f} m from the wall. {k['core']:.0f} m2 of the pile cap is cast, then struts at up to {k['beta']:.0f} degrees bear on it. "
+                           "No strut crosses the pit and no land outside is needed.")
+            if uneven: F["notes"].append(("Major", f"{gap}. The struts on opposite sides do not balance, so the cap and piles must take the difference."))
+            if ratio < .97 and x["line"] is line: F["notes"].append(("Major", "The excavation is not rectangular. Check the raking and corner strut layout by hand."))
+        else:
+            F.update(type="raking_no", status="Not feasible", volume=line.area * H)
+            F["reason"] = x["why"]
+        res.append(F)
     for o in res:
         o["proposal"] = o["key"] not in "AB"
         o["steel"] = _steel(o)
-        if o["type"] != "cut":
+        if "wall" in o:
             worst = max([s["settlement"] for s in o["settle"]] or [0])
             if worst >= 25:
                 o["notes"].append(("Major", f"Preliminary settlement at an adjoining feature is {worst} mm, at or above the 25 mm Action Level 3 in APP-137. A stiffer system or a site-specific assessment is needed."))
         if "wall" in o and not o["wall"]["ok"] and o["status"] != "Not feasible":
             o["status"] = "Needs further design"
             o["reason"] += " A preliminary strength or stability check is not met yet; see the review comments."
+        if "wall" in o:
+            l, w = o.get("line") or o["ring"], o["wall"]
+            thick = site.cap.distance(site.boundary.exterior) - p["boundary_margin"] - p["min_working_space"] if inside else 0
+            o["wall_study"] = walls.study(site, w, thick)
+            b = next((x for x in o["wall_study"] if x["best"]), None)
+            if b and not b["drawn"]: o["notes"].append(("Query", f"{b['name']} ({b['section']}) also suits this wall: {b['why']}. Set wall_type to '{b['kind']}' to draw it."))
+            if o["type"] in ("wall", "hybrid") and w["struts"]:
+                at = w["top"]
+                o["strut_study"] = walls.strut_study(site, l, at, w["q"], w["struts"])
+                b = next((x for x in o["strut_study"] if x["best"]), None)
+                if b and not b["drawn"]:
+                    now = next(x for x in o["strut_study"] if x["drawn"])
+                    o["notes"].append(("Query", f"Strut levels: {b['name'].lower()} at {', '.join(f'{z:+.2f}' for z in b['levels'])} mPD needs about {b['steel']:.0f} t of steel against {now.get('steel', 0):.0f} t as drawn. Set strut_levels to draw it."
+                                       if b["levels"] else "A cantilever wall also meets the preliminary checks."))
     rank = {"Feasible": 0, "Subject to consent": 1, "Needs further design": 2, "Not feasible": 3}
     major = lambda o: sum(n[0] == "Major" for n in o["notes"])
     best = min(res, key=lambda o: (rank[o["status"]], major(o), o["steel"], o["volume"]))
@@ -867,8 +982,18 @@ def consent(tenure, underground=False):
 
 
 def _steel(o):
-    if o["type"] == "cut": return 0.0
+    if "wall" not in o: return 0.0
     w = o["wall"]
+    if o.get("side_walls"):
+        c = list(o["ring"].exterior.coords)
+        t = 0.0
+        for x, a, b in zip(o["side_walls"], c[:-1], c[1:]):
+            if x: t += math.dist(a, b) * ((x["level"] - x["wall"]["toe"]) * x["wall"]["section"]["kgm2"] + sum(r["waling_kg"] for r in x["wall"]["supports"])) / 1000
+        return round(t, 1)
+    if o["type"] == "raking":
+        per = o["ring"].exterior.length
+        return round(per * ((w["top"] - w["toe"]) * w["section"]["kgm2"] + w["supports"][0]["waling_kg"]) / 1000 + sum(x["n"] * x["len"] * x["kg"] for x in o["rk"]["sides"]) / 1000
+                     + sum(x["L"] * x["kg"] for x in o["rk"]["corners"]) / 1000, 1)
     per = 2 * (w["L"] + w["W"])
     t = per * (w["top"] - w["toe"]) * w["section"]["kgm2"] / 1000
     for s in w["supports"]:
